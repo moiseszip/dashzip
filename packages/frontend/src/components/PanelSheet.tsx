@@ -25,7 +25,7 @@ export function PanelSheet({ itemClass }: { itemClass: string }) {
   const currentName = isOverview ? ALL_PANELS_LABEL : mask('workspace', activeWorkspace?.name);
   const PanelIcon = isOverview ? Layers : Box;
   const activeEmoji = isOverview ? overviewEmoji.emoji : activeWorkspace?.emoji;
-  const choices = [{ id: ALL_PANELS, name: ALL_PANELS_LABEL, emoji: overviewEmoji.emoji }, ...workspaces];
+  const choices = [...(workspaces.length > 1 ? [{ id: ALL_PANELS, name: ALL_PANELS_LABEL, emoji: overviewEmoji.emoji }] : []), ...workspaces];
   const selection = isOverview ? ALL_PANELS : activeWorkspace?.id;
 
   return (

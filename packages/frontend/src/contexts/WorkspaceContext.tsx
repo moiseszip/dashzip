@@ -37,7 +37,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       ? selection.id
       : localStorage.getItem(storageKey)
     : null;
-  const isOverview = selectedId === ALL_PANELS;
+  const isOverview = selectedId === ALL_PANELS && workspaces.length > 1;
   const activeWorkspace = isOverview ? null : workspaces.find(({ id }) => id === selectedId) ?? workspaces[0] ?? null;
   // Antes da lista chegar, usa o último fuso visto deste painel (localStorage):
   // as telas calculam o "hoje" do seletor de datas já no primeiro render.

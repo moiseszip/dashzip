@@ -31,7 +31,7 @@ import { Check, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
  */
 export function DashboardsCard() {
   const { activeWorkspaceId, isOverview, workspaces, setActiveWorkspace } = useWorkspaceContext();
-  const { isLoading, createWorkspace, updateWorkspace, updateWorkspaceEmoji, deleteWorkspace } = useWorkspaces();
+  const { isLoading, createWorkspace, updateWorkspace, updateWorkspaceEmoji, isReordering, reorderWorkspaces, deleteWorkspace } = useWorkspaces();
   const overviewEmoji = useOverviewEmoji();
   const { mask } = useMask();
 
@@ -43,6 +43,9 @@ export function DashboardsCard() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [renaming, setRenaming] = useState(false);
+  const [draggedWorkspaceId, setDraggedWorkspaceId] = useState<string | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const pointerDrag = useRef<{ workspaceId: string; pointerId: number; startY: number; active: boolean } | null>(null);
 
   // O alvo fica guardado depois de fechar para o título não piscar vazio na animação.
   const [toDelete, setToDelete] = useState<Workspace | null>(null);
@@ -102,6 +105,56 @@ export function DashboardsCard() {
     setRenaming(false);
     // Fecha só o editor da linha salva, se ele ainda estiver aberto.
     if (ok) setEditingId((cur) => (cur === id ? null : cur));
+  };
+
+  const dropWorkspace = (workspaceId: string, targetId: string) => {
+    if (isReordering || workspaceId === targetId) return;
+    const next = workspaces.map(({ id }) => id);
+    const from = next.indexOf(workspaceId);
+    const to = next.indexOf(targetId);
+    if (from < 0 || to < 0) return;
+    next.splice(from, 1);
+    next.splice(to, 0, workspaceId);
+    if (activeWorkspaceId) setActiveWorkspace(activeWorkspaceId);
+    void reorderWorkspaces(next);
+  };
+
+  const workspaceAtPointer = (event: React.PointerEvent) =>
+    document.elementFromPoint(event.clientX, event.clientY)
+      ?.closest<HTMLElement>('[data-workspace-id]')?.dataset.workspaceId;
+
+  const startWorkspaceDrag = (event: React.PointerEvent<HTMLButtonElement>, workspaceId: string) => {
+    if (isReordering || !event.isPrimary || event.button !== 0) return;
+    pointerDrag.current = { workspaceId, pointerId: event.pointerId, startY: event.clientY, active: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const moveWorkspaceDrag = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = pointerDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (!drag.active && Math.abs(event.clientY - drag.startY) < 6) return;
+    event.preventDefault();
+    drag.active = true;
+    setDropTargetId(workspaceAtPointer(event) ?? null);
+    setDraggedWorkspaceId(drag.workspaceId);
+  };
+
+  const finishWorkspaceDrag = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = pointerDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    pointerDrag.current = null;
+    setDraggedWorkspaceId(null);
+    setDropTargetId(null);
+    if (event.type === 'pointerup' && drag.active) {
+      const target = workspaceAtPointer(event);
+      if (target) dropWorkspace(drag.workspaceId, target);
+    }
+  };
+
+  const moveWorkspaceByKeyboard = (workspaceId: string, direction: -1 | 1) => {
+    const index = workspaces.findIndex(({ id }) => id === workspaceId);
+    const target = workspaces[index + direction];
+    if (index >= 0 && target) dropWorkspace(workspaceId, target.id);
   };
 
   const excluir = async () => {
@@ -204,7 +257,7 @@ export function DashboardsCard() {
           </div>
         ) : (
           <div className="divide-y divide-border/60">
-            <div className="flex items-center gap-2 pb-3 last:pb-0">
+            {workspaces.length > 1 && <div className="flex items-center gap-2 pb-3 last:pb-0">
               <EmojiPicker
                 value={overviewEmoji.emoji}
                 onChange={overviewEmoji.setEmoji}
@@ -217,16 +270,20 @@ export function DashboardsCard() {
                   Ativo
                 </span>
               )}
-            </div>
+            </div>}
             {workspaces.length === 0 && (
               <p className="pt-3 text-sm text-muted-foreground">Nenhum painel ainda. Crie o primeiro acima.</p>
             )}
-            {workspaces.map((ws) => {
+            {workspaces.map((ws, index) => {
               const active = ws.id === activeWorkspaceId;
               const editing = ws.id === editingId;
 
               return (
-                <div key={ws.id} className="flex items-center gap-2 py-3 first:pt-0 last:pb-0">
+                <div
+                  key={ws.id}
+                  data-workspace-id={ws.id}
+                  className={`flex items-center gap-2 py-3 first:pt-0 last:pb-0 ${dropTargetId === ws.id && draggedWorkspaceId !== ws.id ? 'bg-primary/10' : ''} ${draggedWorkspaceId === ws.id ? 'opacity-50' : ''}`}
+                >
                   {editing ? (
                     <form
                       className="flex min-w-0 flex-1 items-center gap-1"
@@ -308,6 +365,33 @@ export function DashboardsCard() {
                         >
                           <Pencil strokeWidth={1.5} />
                         </Button>
+                        {workspaces.length > 1 && <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          className="h-8 w-8 cursor-grab touch-none select-none active:cursor-grabbing"
+                          aria-disabled={isReordering}
+                          onPointerDown={(event) => startWorkspaceDrag(event, ws.id)}
+                          onPointerMove={moveWorkspaceDrag}
+                          onPointerUp={finishWorkspaceDrag}
+                          onPointerCancel={finishWorkspaceDrag}
+                          onLostPointerCapture={finishWorkspaceDrag}
+                          onKeyDown={(event) => {
+                            if (event.key === 'ArrowUp') {
+                              event.preventDefault();
+                              moveWorkspaceByKeyboard(ws.id, -1);
+                            } else if (event.key === 'ArrowDown') {
+                              event.preventDefault();
+                              moveWorkspaceByKeyboard(ws.id, 1);
+                            }
+                          }}
+                          aria-label={`Reordenar ${mask('workspace', ws.name)}, posição ${index + 1} de ${workspaces.length}`}
+                          title="Arraste para reordenar ou use as setas do teclado"
+                        >
+                          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                            <path d="m9 5 3-3 3 3m-12 3h18M3 12h18M3 16h18m-12 3 3 3 3-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                          </svg>
+                        </Button>}
                         <Button
                           ref={(el) => {
                             trashRefs.current[ws.id] = el;

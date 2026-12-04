@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   UseGuards,
 } from '@nestjs/common';
 import { AuthGuard } from '../../common/guards/auth.guard';
@@ -23,6 +24,11 @@ export class WorkspacesController {
   @Get()
   list(@CurrentUser('id') userId: string) {
     return this.workspacesService.list(userId);
+  }
+
+  @Put('order')
+  reorder(@CurrentUser('id') userId: string, @Body() body: { workspaceIds?: unknown }) {
+    return this.workspacesService.reorder(userId, body?.workspaceIds);
   }
 
 

@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
@@ -13,6 +13,7 @@ export interface Workspace {
   timezone?: string;
   /** Emoji mostrado antes do nome (seletor e menu recolhido). */
   emoji?: string | null;
+  sort_order?: number;
   created_at: string;
   updated_at: string;
 }
@@ -21,6 +22,8 @@ export function useWorkspaces() {
   const { user, mfaRequired } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const reorderPending = useRef(false);
+  const [isReordering, setIsReordering] = useState(false);
 
   const effectiveUserId = user?.id;
 
@@ -102,6 +105,24 @@ export function useWorkspaces() {
     }
   }, [effectiveUserId, queryClient, toast]);
 
+  const reorderWorkspaces = useCallback(async (workspaceIds: string[]) => {
+    if (reorderPending.current) return;
+    reorderPending.current = true;
+    setIsReordering(true);
+    const key = ['workspaces', effectiveUserId] as const;
+    try {
+      await queryClient.cancelQueries({ queryKey: key });
+      const updated = await api.put<Workspace[]>('/workspaces/order', { workspaceIds });
+      queryClient.setQueryData(key, updated);
+    } catch {
+      toast({ title: 'Não foi possível reordenar os painéis', variant: 'destructive' });
+    } finally {
+      void queryClient.invalidateQueries({ queryKey: key });
+      reorderPending.current = false;
+      setIsReordering(false);
+    }
+  }, [effectiveUserId, queryClient, toast]);
+
   const deleteWorkspace = useCallback(async (workspaceId: string) => {
     try {
       await api.delete(`/workspaces/${workspaceId}`);
@@ -126,6 +147,8 @@ export function useWorkspaces() {
     updateWorkspace,
     updateWorkspaceTimezone,
     updateWorkspaceEmoji,
+    reorderWorkspaces,
+    isReordering,
     deleteWorkspace,
   };
 }

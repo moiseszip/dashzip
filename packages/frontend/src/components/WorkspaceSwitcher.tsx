@@ -59,7 +59,7 @@ export function WorkspaceSwitcher({ collapsed, onNavClick }: { collapsed?: boole
                 : <PanelIcon className="h-4 w-4 text-accent-readable" />}
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={ALL_PANELS}>{label(overviewLabel, true)}</SelectItem>
+              {workspaces.length > 1 && <SelectItem value={ALL_PANELS}>{label(overviewLabel, true)}</SelectItem>}
               {workspaces.map((ws) => (
                 <SelectItem key={ws.id} value={ws.id}>{label(ws)}</SelectItem>
               ))}
@@ -90,7 +90,7 @@ export function WorkspaceSwitcher({ collapsed, onNavClick }: { collapsed?: boole
             <SelectValue placeholder="Selecionar" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={ALL_PANELS} className="text-xs">{label(overviewLabel, true)}</SelectItem>
+            {workspaces.length > 1 && <SelectItem value={ALL_PANELS} className="text-xs">{label(overviewLabel, true)}</SelectItem>}
             {workspaces.map((ws) => (
               <SelectItem key={ws.id} value={ws.id} className="text-xs">
                 {label(ws)}

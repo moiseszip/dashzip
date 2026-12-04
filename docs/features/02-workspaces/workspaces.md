@@ -32,6 +32,12 @@ Permitir que cada usuario organize seus dados em areas de trabalho isoladas (wor
 3. `localStorage('dashzip_active_workspace:<usuário>', id)` persiste a selecao
 4. Todos os hooks de dados (metricas, campanhas, vendas) recarregam automaticamente
 
+**Visão geral e ordem dos painéis:**
+1. Com mais de um painel, o seletor mostra "Todos painéis" como primeira opção; com zero ou um painel, essa opção fica oculta
+2. Em Configurações → Painéis, o ícone de arrastar ao lado do lápis permite alterar a ordem; as setas do teclado também movem o painel
+3. A ordem fica salva no banco e é usada no seletor e na lista de configurações; novos painéis entram no final
+4. "Todos painéis" é uma visão agregada fixa e não pode ser reordenada
+
 **Renomear workspace:**
 1. Usuario clica no icone de lapis ao lado do dropdown (variante inline)
 2. Campo de edicao aparece com o nome atual pre-preenchido
@@ -63,6 +69,7 @@ Permitir que cada usuario organize seus dados em areas de trabalho isoladas (wor
 | Listar workspaces           | Usuario autenticado (ve apenas os seus) |
 | Atualizar workspace         | Dono do workspace             |
 | Excluir workspace           | Dono do workspace             |
+| Reordenar workspaces        | Usuario autenticado (somente os proprios) |
 | Associar conexoes/checkouts | Dono do workspace             |
 | Listar workspaces de outro  | Admin (via target_user_id)    |
 
@@ -152,6 +159,7 @@ Permitir que cada usuario organize seus dados em areas de trabalho isoladas (wor
 |--------|--------------------------------------------|-----------|--------------------------------------------|
 | GET    | `/api/workspaces`                          | AuthGuard | Lista workspaces do usuario (aceita `target_user_id` para admin) |
 | POST   | `/api/workspaces`                          | AuthGuard | Cria novo workspace                        |
+| PUT    | `/api/workspaces/order`                    | AuthGuard | Define a ordem completa dos workspaces do usuario |
 | PATCH  | `/api/workspaces/:id`                      | AuthGuard | Renomeia workspace                         |
 | DELETE | `/api/workspaces/:id`                      | AuthGuard | Exclui workspace e associacoes (cascade)   |
 | POST   | `/api/workspaces/:id/connections`          | AuthGuard | Associa conexao Facebook ao workspace      |
@@ -166,6 +174,7 @@ Permitir que cada usuario organize seus dados em areas de trabalho isoladas (wor
 
 - `list(userId, targetUserId?)`: Lista workspaces com joins para connections, checkouts e products. Se `targetUserId` diferente de `userId`, verifica `isAdmin`.
 - `create(userId, name)`: Insere novo workspace e retorna registro criado.
+- `reorder(userId, workspaceIds)`: Valida a lista completa e única de IDs e salva as posições via RPC protegida.
 - `update(userId, workspaceId, name)`: Atualiza nome, filtrando por `user_id` para seguranca.
 - `remove(userId, workspaceId)`: Deleta workspace filtrando por `user_id`. Cascade deleta associacoes.
 - `addConnection(userId, workspaceId, connectionId)`: Upsert em `workspace_connections`.

@@ -17,10 +17,12 @@ export class WorkspacesService {
     const { data, error } = await this.supabase
       .getClient()
       .from('workspaces')
-      .select('id, user_id, name, timezone, emoji, created_at, updated_at')
+      .select('id, user_id, name, timezone, emoji, sort_order, created_at, updated_at')
       .eq('user_id', userId)
       .is('redirect_workspace_id', null)
-      .order('created_at', { ascending: true });
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true });
 
     if (error) throw error;
     return data;
@@ -30,11 +32,15 @@ export class WorkspacesService {
     if (!name) {
       throw new BadRequestException('name is required');
     }
+    const normalizedEmoji = normalizeWorkspaceEmoji(emoji);
 
-    const { data, error } = await this.supabase
-      .getClient()
-      .from('workspaces')
-      .insert({ user_id: userId, name, emoji: normalizeWorkspaceEmoji(emoji) })
+    const client = this.supabase.getClient();
+    const { data: last, error: orderError } = await client.from('workspaces').select('sort_order')
+      .eq('user_id', userId).is('redirect_workspace_id', null)
+      .order('sort_order', { ascending: false }).limit(1).maybeSingle();
+    if (orderError) throw orderError;
+    const { data, error } = await client.from('workspaces')
+      .insert({ user_id: userId, name, emoji: normalizedEmoji, sort_order: (last?.sort_order ?? -1) + 1 })
       .select()
       .single();
 
@@ -42,6 +48,19 @@ export class WorkspacesService {
 
 
     return data;
+  }
+
+  async reorder(userId: string, workspaceIds: unknown) {
+    if (!Array.isArray(workspaceIds) || workspaceIds.some((id) => typeof id !== 'string')
+      || new Set(workspaceIds).size !== workspaceIds.length) {
+      throw new BadRequestException('Ordem dos painéis inválida.');
+    }
+    const { error } = await this.supabase.getClient().rpc('reorder_workspaces', {
+      p_user_id: userId,
+      p_workspace_ids: workspaceIds,
+    });
+    if (error) throw new BadRequestException('Não foi possível reordenar os painéis.');
+    return this.list(userId);
   }
 
   async update(userId: string, workspaceId: string, changes: { name?: string; timezone?: string; emoji?: string | null }) {
