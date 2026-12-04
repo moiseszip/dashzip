@@ -13,14 +13,18 @@ export type Level = 'account' | 'campaign' | 'adset' | 'ad';
 
 export type MetricKey =
   | 'spend' | 'mediaTax' | 'impressions' | 'reach' | 'frequency' | 'clicks' | 'ctr' | 'cpc' | 'cpm'
-  | 'landingPageViews' | 'initiateCheckouts' | 'videoPlays' | 'video3s' | 'video75' | 'hook' | 'hold'
+  | 'landingPageViews' | 'initiateCheckouts' | 'costPerCheckout' | 'videoPlays' | 'video3s' | 'video75' | 'hook' | 'hold'
   | 'sales' | 'grossRevenue' | 'netRevenue' | 'salesTax' | 'profit' | 'roi' | 'margin' | 'roas' | 'cpa';
 
 /** Colunas da tabela: as métricas e a data de criação. */
 export type ColumnKey = MetricKey | 'createdTime';
 
 /** ctr, hook, hold e margin vêm como fração (0 a 1). spend não inclui o IOF (mediaTax). */
-export type Metrics = Record<MetricKey, number | null> & { spendNative: number | null };
+export type Metrics = Record<Exclude<MetricKey, 'costPerCheckout'>, number | null> & {
+  spendNative: number | null;
+  /** Calculado na tela a partir do gasto e dos ICs retornados pela API. */
+  costPerCheckout?: number | null;
+};
 
 export interface ObjectRow extends Metrics {
   id: string;
@@ -222,6 +226,7 @@ export const COLUMNS: ColumnDef[] = [
   { key: 'margin', label: 'Margem', kind: 'pct', defaultVisible: true, hint: 'Lucro ÷ faturamento líquido' },
   { key: 'cpa', label: 'CPA', kind: 'money', defaultVisible: true },
   { key: 'initiateCheckouts', label: 'IC', kind: 'int', defaultVisible: true, hint: 'Inícios de checkout (InitiateCheckout, Meta)' },
+  { key: 'costPerCheckout', label: 'Custo por IC', kind: 'money', defaultVisible: false, hint: 'Gasto em anúncios (sem IOF) ÷ inícios de checkout registrados pela Meta' },
   { key: 'landingPageViews', label: 'Vis. da LP', kind: 'int', defaultVisible: false, hint: 'Visualizações da página de destino (Meta)' },
   { key: 'cpc', label: 'CPC', kind: 'money', defaultVisible: true },
   { key: 'ctr', label: 'CTR', kind: 'pct', defaultVisible: true },

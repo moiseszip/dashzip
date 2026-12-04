@@ -93,10 +93,10 @@ const PREFS_KEY = 'dashzip:campaigns:prefs';
 const DEFAULT_COLUMNS = COLUMNS.filter((c) => c.defaultVisible).map((c) => c.key);
 const EMPTY_SELECTION: Selection = { account: [], campaign: [], adset: [], ad: [] };
 
-const ADDITIVE: MetricKey[] = [
+const ADDITIVE = [
   'spend', 'mediaTax', 'sales', 'grossRevenue', 'netRevenue', 'salesTax', 'profit', 'impressions', 'clicks',
   'landingPageViews', 'initiateCheckouts', 'videoPlays', 'video3s', 'video75',
-];
+] as const satisfies readonly MetricKey[];
 
 const selectClass = 'h-9 rounded-md border border-input bg-background px-3 text-sm';
 
@@ -206,6 +206,10 @@ function ratio(a: number | null, b: number | null, factor = 1) {
   return a !== null && b !== null && b !== 0 ? (a / b) * factor : null;
 }
 
+function withCostPerCheckout<T extends Pick<Partial<Metrics>, 'spend' | 'initiateCheckouts'>>(metrics: T) {
+  return { ...metrics, costPerCheckout: ratio(metrics.spend ?? null, metrics.initiateCheckouts ?? null) };
+}
+
 /**
  * Totais da seleção filtrada na tela, com as mesmas fórmulas do servidor. Alcance e
  * frequência não somam entre objetos e ficam vazios. ctr, hook e hold são frações.
@@ -230,6 +234,7 @@ function sumRows(rows: ObjectRow[]): Partial<Metrics> {
   totals.hook = ratio(t('video3s'), t('impressions'));
   totals.hold = ratio(t('video75'), t('impressions'));
   const complete = (key: MetricKey) => rows.every((row) => Number.isFinite(row[key])) ? t(key) : null;
+  totals.costPerCheckout = ratio(complete('spend'), complete('initiateCheckouts'));
   totals.roi = dashboardRoi(complete('netRevenue'), complete('salesTax'), complete('spend'), complete('mediaTax'));
   totals.margin = ratio(complete('profit'), complete('netRevenue'));
   totals.reach = null;
@@ -347,6 +352,9 @@ function CampaignsPanel({ id }: { id: string }) {
     });
   };
 
+  const toggleColumn = (key: ColumnKey, on: boolean) => updatePrefs({
+    columns: on ? withColumn(prefs.columns, key) : prefs.columns.filter((column) => column !== key),
+  });
   const visibleColumns = prefs.columns.map((k) => COLUMN_BY_KEY.get(k)).filter((c): c is ColumnDef => !!c);
   const [dragColumn, setDragColumn] = useState<ColumnKey | null>(null);
 
@@ -370,7 +378,7 @@ function CampaignsPanel({ id }: { id: string }) {
     }
     const { key, dir } = prefs.sort;
     const factor = dir === 'asc' ? 1 : -1;
-    return [...list].sort((a, b) => {
+    return list.map(withCostPerCheckout).sort((a, b) => {
       if (key === 'name') return a.name.localeCompare(b.name, 'pt-BR') * factor;
       if (key === 'status') return (Number(isActive(a)) - Number(isActive(b))) * factor;
       const av = key === 'createdTime' ? (a.createdTime ? Date.parse(a.createdTime) : null) : a[key];
@@ -383,7 +391,7 @@ function CampaignsPanel({ id }: { id: string }) {
   }, [query.data, level, selection, statusFilter, search, prefs.sort, streaming, mask]);
 
   const filtered = !!query.data && rows.length !== query.data.rows.length;
-  const totals = query.data ? (filtered ? sumRows(rows) : query.data.totals) : {};
+  const totals = query.data ? (filtered ? sumRows(rows) : withCostPerCheckout(query.data.totals)) : {};
 
   const markPending = (ids: string[], on: boolean) => {
     setPending((current) => {
@@ -574,6 +582,7 @@ function CampaignsPanel({ id }: { id: string }) {
   const asControl = (row: ObjectRow): ControlRow | null => (row.level === 'account' ? null : { ...row, level: row.level });
   const fmt: CardFormat = { currency, money, budget };
   const { card: cardColumns, extra: extraColumns } = cardColumnsFrom(COLUMN_BY_KEY, visibleColumns);
+  const mobileTotalColumns = [...cardColumns, ...extraColumns.filter((column) => column.key === 'costPerCheckout')];
   // No celular a lista cresce com "Mostrar mais" em vez de trocar de página.
   const shownRows = rows.slice(0, page.page * PAGE_SIZE);
   const nextLabelOf = (row: ObjectRow) => {
@@ -709,9 +718,7 @@ function CampaignsPanel({ id }: { id: string }) {
                 key={c.key}
                 checked={prefs.columns.includes(c.key)}
                 onSelect={(e) => e.preventDefault()}
-                onCheckedChange={(on) => updatePrefs({
-                  columns: on ? withColumn(prefs.columns, c.key) : prefs.columns.filter((k) => k !== c.key),
-                })}
+                onCheckedChange={(on) => toggleColumn(c.key, on)}
               >
                 {c.label}
               </DropdownMenuCheckboxItem>
@@ -782,7 +789,7 @@ function CampaignsPanel({ id }: { id: string }) {
 
       {data && !noAccounts && phone && (
         <div className={cn('space-y-3', level !== 'account' && selectedRows.length > 0 && 'pb-20')}>
-          <CampaignTotalsCard count={rows.length} totals={totals} filtered={filtered} columns={cardColumns} fmt={fmt} budgetTotals={budgetTotals} />
+          <CampaignTotalsCard count={rows.length} totals={totals} filtered={filtered} columns={mobileTotalColumns} fmt={fmt} budgetTotals={budgetTotals} />
           {shownRows.map((row) => (
             <CampaignCard
               key={row.id}
@@ -1081,6 +1088,10 @@ function CampaignsPanel({ id }: { id: string }) {
               ]}
             />
           </fieldset>
+          <label className="flex min-h-11 items-center justify-between gap-3 text-sm">
+            Custo por IC
+            <Switch checked={prefs.columns.includes('costPerCheckout')} onCheckedChange={(on) => toggleColumn('costPerCheckout', on)} />
+          </label>
           <DialogFooter>
             <Button type="button" variant="outline" disabled={!activeFilters}
               onClick={() => { setStatusFilter('all'); setCurrency('BRL'); updatePrefs({ sort: DEFAULT_PREFS.sort }); }}>
