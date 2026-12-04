@@ -547,6 +547,21 @@ function CampaignsPanel({ id }: { id: string }) {
     if (accountCurrency === 'BRL' && currency === 'USD') return value / latestRate;
     return null;
   };
+  const budgetTotals = level === 'campaign'
+    ? (['dailyBudget', 'lifetimeBudget'] as const).flatMap((key) => {
+        const suffix = key === 'dailyBudget' ? '/dia' : ' total';
+        let total = 0;
+        let hasValue = false;
+        for (const row of rows) {
+          if (row.budgetLevel !== 'campaign' || row[key] == null) continue;
+          const converted = budget(row[key], row.accountCurrency);
+          if (converted === null) return [key === 'dailyBudget' ? 'Diário sem câmbio' : 'Total sem câmbio'];
+          total += converted;
+          hasValue = true;
+        }
+        return hasValue ? [`${formatCurrency(total, currency)}${suffix}`] : [];
+      })
+    : [];
   const noAccounts = data && data.accounts.length === 0;
   const parentSelection = LEVEL_KEYS.slice(0, LEVEL_KEYS.indexOf(level)).map((upper) => selection[upper]);
   const pageKey = JSON.stringify([level, period, search, statusFilter, parentSelection, prefs.sort]);
@@ -767,7 +782,7 @@ function CampaignsPanel({ id }: { id: string }) {
 
       {data && !noAccounts && phone && (
         <div className={cn('space-y-3', level !== 'account' && selectedRows.length > 0 && 'pb-20')}>
-          <CampaignTotalsCard count={rows.length} totals={totals} filtered={filtered} columns={cardColumns} fmt={fmt} />
+          <CampaignTotalsCard count={rows.length} totals={totals} filtered={filtered} columns={cardColumns} fmt={fmt} budgetTotals={budgetTotals} />
           {shownRows.map((row) => (
             <CampaignCard
               key={row.id}
@@ -877,7 +892,13 @@ function CampaignsPanel({ id }: { id: string }) {
                 <td className={cn('px-4 py-3', STICKY, 'bg-secondary')} style={{ left: CHECK_W + MENU_W }} />
                 <td className={cn('border-r border-border px-4 py-3', STICKY, 'bg-secondary')} style={{ left: nameLeft }}>Total ({rows.length}){filtered && <span className="ml-1 text-xs font-normal text-muted-foreground">filtrado</span>}</td>
                 {showLastChange && <td />}
-                {showBudget && <td />}
+                {showBudget && (
+                  <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">
+                    {level === 'campaign' && (budgetTotals.length
+                      ? budgetTotals.map((total) => <div key={total}>{total}</div>)
+                      : '—')}
+                  </td>
+                )}
                 {visibleColumns.map((c) => (
                   <td key={c.key} className={cn('whitespace-nowrap px-4 py-3 text-right tabular-nums', c.key !== 'createdTime' && signClass(c.key, totals[c.key]))}>
                     {c.key === 'createdTime' ? '' : formatMetric(c.kind === 'money' ? money(totals[c.key] ?? null) : totals[c.key] ?? null, c.kind, currency)}

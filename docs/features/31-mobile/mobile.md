@@ -36,7 +36,9 @@ app web instalável no iPhone.
   declarando `<DashboardLayout wide?>`; dentro do shell ele só repassa a largura.
 - Enquanto o chunk de uma tela chega, a tela anterior continua visível (o React
   Router 7 navega em transição). O `RouteFallback` só aparece se a espera
-  passar de ~150 ms (`animate-fallback-in`).
+  passar de ~150 ms (`animate-fallback-in`). Dentro do painel, o indicador
+  fica na área que carrega. No Resultado, a atualização desfoca apenas os
+  cards e gráficos, mantendo título, filtros e navegação disponíveis.
 
 ### 2.2 Campanhas no celular (< 768px)
 

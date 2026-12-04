@@ -89,7 +89,7 @@ export function AppShell() {
       <Frame wide={wide}>
         {/* Erro numa tela fica nela: o menu continua para ir a outra. */}
         <AppErrorBoundary inline resetKey={pathname}>
-          <Suspense fallback={<RouteFallback />}>
+          <Suspense fallback={<RouteFallback className="min-h-[calc(100dvh-var(--app-header-h)-var(--app-bottom-nav-h)-2.5rem)] lg:min-h-[calc(100dvh-5rem)]" />}>
             <div key={pathname} className="animate-page-in">
               {redirect ? <Navigate to="/finance" replace /> : <Outlet />}
             </div>

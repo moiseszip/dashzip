@@ -112,6 +112,8 @@ function SummaryPanel({ id, headerActions }: { id: string; headerActions: HTMLDi
   const reset = useMutation({ mutationFn: () => summaryApi.resetLayout(id), onSuccess: onLayoutSaved('Layout padrão restaurado'), onError: fail });
 
   const response = data.data;
+  const isLoadingBody = data.isPending || layoutQuery.isPending;
+  const isRefreshing = data.isRefetching;
   const warnings = id === ALL_PANELS && streaming && response?.warnings.length
     ? ['Alguns dados estão incompletos. Os detalhes dos avisos ficam ocultos no modo streaming.']
     : response?.warnings ?? [];
@@ -271,99 +273,102 @@ function SummaryPanel({ id, headerActions }: { id: string; headerActions: HTMLDi
         <p className="text-xs text-muted-foreground">Filtro de produto ou checkout não filtra o gasto</p>
       )}
       {warnings.map((w) => <p key={w} className="rounded-lg border border-border bg-foreground/5 px-3 py-2 text-sm">{scrub(w)}</p>)}
-      {(data.isPending || layoutQuery.isPending) && <RouteFallback label="Carregando o resultado" />}
+      {isLoadingBody && <RouteFallback label="Carregando o resultado" />}
       {data.isError && <p role="alert" className="text-sm text-destructive">{scrub(data.error.message)}</p>}
       {layoutQuery.isError && <p role="alert" className="text-sm text-destructive">{layoutQuery.error.message}</p>}
 
       {response && layout && (
-        <div className={cn('space-y-6', data.isFetching && 'opacity-70 transition-opacity')}>
-          {layout.sections.map((section, s) => {
-            const isCollapsed = editing ? false : (collapsed[section.key] ?? section.collapsed);
-            const otherSections = layout.sections.filter((o) => o.key !== section.key).map((o) => ({ key: o.key, title: o.title }));
-            const renderEditable = (item: LayoutItem) => (
-              <EditFrame
-                label={labels.get(item.key) ?? item.key}
-                sections={otherSections}
-                draggable={!mobile}
-                onNudge={(dx, dy) => editSection(section.key, (items) => nudgeItem(items, item.key, dx, dy))}
-                onResize={(dw, dh) => editSection(section.key, (items) => resizeItem(items, item.key, dw, dh))}
-                onMoveTo={(target) => edit((l) => moveToSection(l, item.key, target))}
-                onHide={() => editSection(section.key, (items) => compactItems(items.filter((i) => i.key !== item.key)))}
-              >
-                {renderBody(item)}
-              </EditFrame>
-            );
-            return (
-              <section
-                key={section.key} aria-labelledby={`section-${section.key}`} data-section-drop={editing ? section.key : undefined}
-                className={cn(editing && 'rounded-xl border border-dashed border-border p-3 transition-colors', dropTarget === section.key && 'border-primary bg-primary/5')}
-              >
-                <div className="mb-3 flex flex-wrap items-center gap-2">
-                  {editing ? (
+        <div className="relative isolate">
+          <div className="space-y-6" aria-busy={isRefreshing}>
+            {layout.sections.map((section, s) => {
+              const isCollapsed = editing ? false : (collapsed[section.key] ?? section.collapsed);
+              const otherSections = layout.sections.filter((o) => o.key !== section.key).map((o) => ({ key: o.key, title: o.title }));
+              const renderEditable = (item: LayoutItem) => (
+                <EditFrame
+                  label={labels.get(item.key) ?? item.key}
+                  sections={otherSections}
+                  draggable={!mobile}
+                  onNudge={(dx, dy) => editSection(section.key, (items) => nudgeItem(items, item.key, dx, dy))}
+                  onResize={(dw, dh) => editSection(section.key, (items) => resizeItem(items, item.key, dw, dh))}
+                  onMoveTo={(target) => edit((l) => moveToSection(l, item.key, target))}
+                  onHide={() => editSection(section.key, (items) => compactItems(items.filter((i) => i.key !== item.key)))}
+                >
+                  {renderBody(item)}
+                </EditFrame>
+              );
+              return (
+                <section
+                  key={section.key} aria-labelledby={`section-${section.key}`} data-section-drop={editing ? section.key : undefined}
+                  className={cn(editing && 'rounded-xl border border-dashed border-border p-3 transition-colors', dropTarget === section.key && 'border-primary bg-primary/5')}
+                >
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    {editing ? (
+                      <>
+                        <Input
+                          id={`section-${section.key}`}
+                          value={section.title} maxLength={60} className="h-8 max-w-xs" aria-label="Título da seção"
+                          onChange={(e) => edit((l) => { l.sections[s].title = e.target.value; return l; })}
+                        />
+                        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <input type="checkbox" className="accent-primary" checked={section.collapsed}
+                            onChange={(e) => edit((l) => { l.sections[s].collapsed = e.target.checked; return l; })} />
+                          Começa recolhida
+                        </label>
+                        <Button size="icon" variant="ghost" className="h-7 w-7" aria-label="Subir seção" disabled={s === 0} onClick={() => moveSection(s, -1)}><ArrowUp className="h-3.5 w-3.5" /></Button>
+                        <Button size="icon" variant="ghost" className="h-7 w-7" aria-label="Descer seção" disabled={s === layout.sections.length - 1} onClick={() => moveSection(s, 1)}><ArrowDown className="h-3.5 w-3.5" /></Button>
+                        <Button size="sm" variant="outline" className="h-7" onClick={() => setAdding(section.key)}><Plus className="mr-1 h-3.5 w-3.5" /> Adicionar card</Button>
+                        {layout.sections.length > 1 && (
+                          <Button size="icon" variant="ghost" className="h-7 w-7" aria-label="Remover seção" title="Remover seção (os cards dela voltam para o catálogo)" onClick={() => removeSection(section.key)}>
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </>
+                    ) : (
+                      <button
+                        type="button" id={`section-${section.key}`} aria-expanded={!isCollapsed}
+                        className="-my-2 inline-flex min-h-10 items-center gap-1 text-sm font-semibold"
+                        onClick={() => setCollapsed({ ...collapsed, [section.key]: !isCollapsed })}
+                      >
+                        {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                        {section.title}
+                      </button>
+                    )}
+                  </div>
+                  {!isCollapsed && (
                     <>
-                      <Input
-                        id={`section-${section.key}`}
-                        value={section.title} maxLength={60} className="h-8 max-w-xs" aria-label="Título da seção"
-                        onChange={(e) => edit((l) => { l.sections[s].title = e.target.value; return l; })}
-                      />
-                      <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                        <input type="checkbox" className="accent-primary" checked={section.collapsed}
-                          onChange={(e) => edit((l) => { l.sections[s].collapsed = e.target.checked; return l; })} />
-                        Começa recolhida
-                      </label>
-                      <Button size="icon" variant="ghost" className="h-7 w-7" aria-label="Subir seção" disabled={s === 0} onClick={() => moveSection(s, -1)}><ArrowUp className="h-3.5 w-3.5" /></Button>
-                      <Button size="icon" variant="ghost" className="h-7 w-7" aria-label="Descer seção" disabled={s === layout.sections.length - 1} onClick={() => moveSection(s, 1)}><ArrowDown className="h-3.5 w-3.5" /></Button>
-                      <Button size="sm" variant="outline" className="h-7" onClick={() => setAdding(section.key)}><Plus className="mr-1 h-3.5 w-3.5" /> Adicionar card</Button>
-                      {layout.sections.length > 1 && (
-                        <Button size="icon" variant="ghost" className="h-7 w-7" aria-label="Remover seção" title="Remover seção (os cards dela voltam para o catálogo)" onClick={() => removeSection(section.key)}>
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+                      {section.items.length === 0 && (
+                        <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-sm text-muted-foreground">
+                          {editing ? 'Seção vazia. Arraste um card para cá ou use Adicionar card.' : 'Seção vazia.'}
+                        </p>
+                      )}
+                      {editing && !mobile ? (
+                        <EditGrid
+                          sectionKey={section.key}
+                          items={section.items}
+                          render={renderEditable}
+                          onHoverSection={(key) => setDropTarget((current) => (current === key ? current : key))}
+                          onChange={(next) => editSection(section.key, (items) => {
+                            const current = new Set(items.map((i) => i.key));
+                            const moved = new Map(next.filter((n) => current.has(n.key)).map((n) => [n.key, n]));
+                            return items.map((i) => moved.get(i.key) ?? i);
+                          })}
+                          onDropElsewhere={(key, target, at) => edit((l) => moveToSection(l, key, target, at))}
+                        />
+                      ) : section.items.length > 0 && (
+                        <StaticGrid items={section.items} mobile={mobile} render={editing ? renderEditable : renderBody} />
                       )}
                     </>
-                  ) : (
-                    <button
-                      type="button" id={`section-${section.key}`} aria-expanded={!isCollapsed}
-                      className="-my-2 inline-flex min-h-10 items-center gap-1 text-sm font-semibold"
-                      onClick={() => setCollapsed({ ...collapsed, [section.key]: !isCollapsed })}
-                    >
-                      {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                      {section.title}
-                    </button>
                   )}
-                </div>
-                {!isCollapsed && (
-                  <>
-                    {section.items.length === 0 && (
-                      <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-sm text-muted-foreground">
-                        {editing ? 'Seção vazia. Arraste um card para cá ou use Adicionar card.' : 'Seção vazia.'}
-                      </p>
-                    )}
-                    {editing && !mobile ? (
-                      <EditGrid
-                        sectionKey={section.key}
-                        items={section.items}
-                        render={renderEditable}
-                        onHoverSection={(key) => setDropTarget((current) => (current === key ? current : key))}
-                        onChange={(next) => editSection(section.key, (items) => {
-                          const current = new Set(items.map((i) => i.key));
-                          const moved = new Map(next.filter((n) => current.has(n.key)).map((n) => [n.key, n]));
-                          return items.map((i) => moved.get(i.key) ?? i);
-                        })}
-                        onDropElsewhere={(key, target, at) => edit((l) => moveToSection(l, key, target, at))}
-                      />
-                    ) : section.items.length > 0 && (
-                      <StaticGrid items={section.items} mobile={mobile} render={editing ? renderEditable : renderBody} />
-                    )}
-                  </>
-                )}
-              </section>
-            );
-          })}
-          {editing && (
-            <Button size="sm" variant="outline" onClick={addSection} disabled={layout.sections.length >= 12}>
-              <Plus className="mr-1.5 h-4 w-4" /> Nova seção
-            </Button>
-          )}
+                </section>
+              );
+            })}
+            {editing && (
+              <Button size="sm" variant="outline" onClick={addSection} disabled={layout.sections.length >= 12}>
+                <Plus className="mr-1.5 h-4 w-4" /> Nova seção
+              </Button>
+            )}
+          </div>
+          {isRefreshing && <RouteFallback scope="overlay" label="Atualizando o resultado" />}
         </div>
       )}
 

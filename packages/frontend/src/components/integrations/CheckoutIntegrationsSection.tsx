@@ -135,7 +135,7 @@ export function CheckoutIntegrationsSection() {
   };
 
   const webhooks = (platformId: string | null) => loading ? (
-    <RouteFallback label="Carregando webhooks" />
+    <RouteFallback label="Carregando webhooks" className="min-h-32" />
   ) : (
     <div className="space-y-2">
       {integrations.map((integration) => {

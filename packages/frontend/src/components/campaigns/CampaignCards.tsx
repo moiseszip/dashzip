@@ -59,12 +59,13 @@ function MetricGrid({ values, columns, fmt }: { values: Partial<Metrics>; column
 }
 
 /** Totais do filtro atual, no topo da lista. */
-export function CampaignTotalsCard({ count, totals, filtered, columns, fmt }: {
+export function CampaignTotalsCard({ count, totals, filtered, columns, fmt, budgetTotals }: {
   count: number;
   totals: Partial<Metrics>;
   filtered: boolean;
   columns: ColumnDef[];
   fmt: CardFormat;
+  budgetTotals: string[];
 }) {
   return (
     <section aria-label="Totais" className="rounded-xl border border-border bg-foreground/[0.03] p-4">
@@ -72,6 +73,13 @@ export function CampaignTotalsCard({ count, totals, filtered, columns, fmt }: {
         Total ({count}){filtered && <span className="ml-1 text-xs font-normal text-muted-foreground">filtrado</span>}
       </p>
       <MetricGrid values={totals} columns={columns} fmt={fmt} />
+      {budgetTotals.length > 0 && (
+        <dl className="mt-2">
+          <MetricCell label="Orçamento">
+            {budgetTotals.map((total) => <span className="block" key={total}>{total}</span>)}
+          </MetricCell>
+        </dl>
+      )}
     </section>
   );
 }

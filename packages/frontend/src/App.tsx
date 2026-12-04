@@ -88,7 +88,7 @@ const App = () => (
           <TooltipProvider>
             <Toaster />
             <BrowserRouter>
-              <Suspense fallback={<RouteFallback />}>
+              <Suspense fallback={<RouteFallback scope="screen" />}>
                 <Routes>
                   <Route path="/" element={<Navigate to="/finance" replace />} />
                   <Route path="/login" element={<Login />} />

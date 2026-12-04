@@ -27,7 +27,7 @@ export function ProtectedRoute({ children, requireAdmin = false }: ProtectedRout
   }, [isLoading]);
 
   if (isLoading && !timedOut) {
-    return <RouteFallback label="Carregando sua conta" />;
+    return <RouteFallback scope="screen" label="Carregando sua conta" />;
   }
 
   if (isLoading && timedOut) {

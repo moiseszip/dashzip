@@ -283,6 +283,7 @@ A Meta limita as chamadas por conta de anúncios e por app. Um app em `developme
 - **IC** no lugar de "Checkouts" (InitiateCheckout) e **IOF** no lugar de "Custo mídia" (o percentual sobre o gasto das contas em dólar, configurado em Custos).
 - ROI sem o "x", verde acima de 1 e vermelho abaixo de 1. ROI de 1 indica que o líquido após o imposto cobre anúncios e IOF. O lucro também considera o CMV. Margem segue o sinal do lucro.
 - Seletor de moeda (R$ / US$) ao lado do status. O servidor manda as métricas em BRL e a PTAX do período (`usdBrl.period`, média dos dias) e do último dia (`usdBrl.latest`). Em dólar, as métricas dividem pela média do período; orçamento e saldo do ciclo, que vêm na moeda da conta, convertem pela PTAX do último dia. O diálogo de orçamento continua na moeda da conta, que é a que a Meta grava.
+- No nível Campanhas, a linha Total soma os orçamentos definidos nas campanhas após os filtros, considerando todas as páginas. Orçamentos diários e vitalícios aparecem separados na moeda selecionada. Orçamentos definidos nos conjuntos ficam fora dessa soma. O cartão de totais do celular mostra os mesmos valores.
 - Saiu o texto do período abaixo dos filtros. O aviso de vendas sem anúncio virou "X vendas não rastreadas no período selecionado (R$ Y)".
 
 ## No celular
