@@ -161,6 +161,11 @@ export function shiftDay(day: string, days: number) {
   return new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 }
 
+/** Um valor indisponível impede a soma completa. */
+export function sumKnown(values: (number | null)[]): number | null {
+  return values.reduce<number | null>((total, value) => total === null || value === null ? null : total + value, 0);
+}
+
 export function roundMoney(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }

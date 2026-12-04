@@ -1,10 +1,11 @@
 import { createContext, useContext, useState, useCallback, ReactNode } from 'react';
 import { useWorkspaces, type Workspace } from '@/hooks/useWorkspaces';
 import { useAuth } from '@/contexts/AuthContext';
-import { setPrefetchWorkspace } from '@/lib/pageQueries';
+import { ALL_PANELS, setPrefetchWorkspace } from '@/lib/pageQueries';
 import { cachedTimezone, DEFAULT_TIMEZONE, normalizeTimezone, setActiveTimezone } from '@/lib/timezone';
 
 interface WorkspaceContextType {
+  isOverview: boolean;
   activeWorkspaceId: string | null;
   activeWorkspace: Workspace | null;
   workspaces: Workspace[];
@@ -16,6 +17,7 @@ interface WorkspaceContextType {
 }
 
 const WorkspaceContext = createContext<WorkspaceContextType>({
+  isOverview: false,
   activeWorkspaceId: null,
   activeWorkspace: null,
   workspaces: [],
@@ -35,15 +37,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       ? selection.id
       : localStorage.getItem(storageKey)
     : null;
-  const activeWorkspace = workspaces.find(({ id }) => id === selectedId) ?? workspaces[0] ?? null;
+  const isOverview = selectedId === ALL_PANELS;
+  const activeWorkspace = isOverview ? null : workspaces.find(({ id }) => id === selectedId) ?? workspaces[0] ?? null;
   // Antes da lista chegar, usa o último fuso visto deste painel (localStorage):
   // as telas calculam o "hoje" do seletor de datas já no primeiro render.
-  const timezone = activeWorkspace
+  const timezone = isOverview ? DEFAULT_TIMEZONE : activeWorkspace
     ? normalizeTimezone(activeWorkspace.timezone)
     : cachedTimezone(selectedId) ?? DEFAULT_TIMEZONE;
   // Módulo, e não só contexto: as funções puras de data (resultPresetRange) leem daqui.
   setActiveTimezone(timezone, activeWorkspace?.id);
-  setPrefetchWorkspace(activeWorkspace?.id ?? null);
+  setPrefetchWorkspace(isOverview ? ALL_PANELS : activeWorkspace?.id ?? null);
 
   const setActiveWorkspace = useCallback((id: string) => {
     if (!storageKey) return;
@@ -54,6 +57,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   return (
     <WorkspaceContext.Provider
       value={{
+        isOverview,
         activeWorkspaceId: activeWorkspace?.id ?? null,
         activeWorkspace,
         workspaces,

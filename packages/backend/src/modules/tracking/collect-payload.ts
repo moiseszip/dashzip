@@ -43,6 +43,14 @@ export interface CollectEvent {
   /** Id do evento, compartilhado com o pixel do navegador para o Meta deduplicar. */
   event_id: string | null;
   props: Record<string, unknown> | null;
+  /** Comprador informado pela página no InitiateCheckout. Só segue para a CAPI (com hash); não é gravado. */
+  user: CollectUser | null;
+}
+
+export interface CollectUser {
+  email: string | null;
+  phone: string | null;
+  name: string | null;
 }
 
 export interface CollectBatch {
@@ -113,6 +121,13 @@ function props(value: unknown): Record<string, unknown> | null {
   }
 }
 
+function buyer(value: unknown): CollectUser | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const u = value as Record<string, unknown>;
+  const out = { email: text(u.email, 200), phone: text(u.phone, 40), name: text(u.name, 200) };
+  return out.email || out.phone || out.name ? out : null;
+}
+
 function normalizeEvent(raw: unknown): CollectEvent | null {
   if (!raw || typeof raw !== 'object') return null;
   const e = raw as Record<string, unknown>;
@@ -146,6 +161,7 @@ function normalizeEvent(raw: unknown): CollectEvent | null {
     page_id: typeof e.page_id === 'string' && PAGE_ID.test(e.page_id) ? e.page_id : null,
     event_id: uuid(e.event_id),
     props: type === 'custom' || type === 'checkout_click' ? props(e.props) : null,
+    user: type === 'checkout_click' ? buyer(e.user) : null,
   };
 }
 

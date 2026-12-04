@@ -32,4 +32,12 @@ export class CacheService {
       if (key.startsWith(prefix)) this.store.delete(key);
     }
   }
+
+  updateByPrefix<T>(prefix: string, update: (value: T) => T): void {
+    for (const [key, entry] of this.store) {
+      if (!key.startsWith(prefix)) continue;
+      if (Date.now() > entry.expiresAt) this.store.delete(key);
+      else entry.value = update(entry.value as T);
+    }
+  }
 }

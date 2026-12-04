@@ -83,3 +83,101 @@ describe('AbacatePay v2', () => {
     }
   });
 });
+
+describe('AbacatePay v2 · checkout transparente', () => {
+  const pix = (event: string, over: Record<string, unknown> = {}) => ({
+    event,
+    apiVersion: 2,
+    devMode: false,
+    data: {
+      transparent: {
+        id: 'pix_char_test', amount: 2990, paidAmount: null, platformFee: 80,
+        status: event === 'transparent.refunded' ? 'REFUNDED' : 'PAID',
+        updatedAt: '2026-01-10T12:00:00.000Z',
+        metadata: {
+          oferta: 'minha-oferta', email: 'qa@example.com', sck: 'stl_ffffffff-0000-4111-8222-333333333333', utm_campaign: 'qa',
+        },
+        ...over,
+      },
+      customer: null,
+      payerInformation: { method: 'PIX' },
+    },
+  });
+
+  async function send(payload: unknown, query: Record<string, string> = { oferta: 'minha-oferta' }) {
+    const raw = Buffer.from(JSON.stringify(payload));
+    const processDirect = jest.fn().mockResolvedValue({ status: 200, body: { success: true } });
+    const controller = new WebhooksController(
+      { processDirect } as unknown as WebhookQueueService,
+      {} as N8nProfilesProcessor,
+      { saveServerTrace: jest.fn().mockResolvedValue(undefined) } as unknown as DebugService,
+    );
+    const reply = jest.fn();
+    const status = jest.fn().mockReturnValue({ send: reply });
+    await controller.handleWebhook(
+      { platform: 'abacatepay' },
+      payload,
+      {
+        headers: {
+          'x-webhook-secret': 'segredo-fixture',
+          'x-webhook-signature': createHmac('sha256', ABACATEPAY_V2_PUBLIC_KEY).update(raw).digest('base64'),
+        },
+        query,
+        rawBody: raw,
+      } as unknown as FastifyRequest,
+      { status } as unknown as FastifyReply,
+    );
+    return { processDirect, status, reply };
+  }
+
+  it('aprova o Pix pago, com valor, taxa, contato e indexador do metadata', async () => {
+    const { processDirect } = await send(pix('transparent.completed'));
+    const parsed = parseCheckout(CHECKOUT_SPECS.abacatepay, processDirect.mock.calls[0][0].body);
+    expect(parsed).toMatchObject({
+      decision: 'approved', externalId: 'pix_char_test', grossAmount: 29.9, fee: 0.8,
+      customerEmail: 'qa@example.com', productName: 'Minha Oferta', paymentMethod: 'PIX',
+      indexer: 'stl_ffffffff-0000-4111-8222-333333333333', utmCampaign: 'qa',
+    });
+  });
+
+  it('encaminha o reembolso com o mesmo id da venda', async () => {
+    const { processDirect } = await send(pix('transparent.refunded'));
+    const parsed = parseCheckout(CHECKOUT_SPECS.abacatepay, processDirect.mock.calls[0][0].body);
+    expect(parsed).toMatchObject({ decision: 'refunded', externalId: 'pix_char_test' });
+  });
+
+  it('descarta cobrança de outra oferta da mesma loja', async () => {
+    const { processDirect, status } = await send(pix('transparent.completed', { metadata: { origem: 'outro-app' } }));
+    expect(status).toHaveBeenCalledWith(200);
+    expect(processDirect).not.toHaveBeenCalled();
+  });
+
+  it('aceita o filtro mesmo se o segredo vier colado na query', async () => {
+    const { processDirect } = await send(pix('transparent.completed'), { oferta: 'minha-oferta?webhookSecret=x' });
+    expect(processDirect).toHaveBeenCalled();
+  });
+
+  it('grava Pix gerado pelo app como venda pendente, com o mesmo id da cobrança', async () => {
+    const { processDirect } = await send(pix('transparent.pending', { status: 'PENDING' }));
+    const parsed = parseCheckout(CHECKOUT_SPECS.abacatepay, processDirect.mock.calls[0][0].body);
+    expect(parsed).toMatchObject({ decision: 'pending', externalId: 'pix_char_test', grossAmount: 29.9, customerEmail: 'qa@example.com' });
+  });
+
+  it('grava Pix vencido avisado pelo app como recusado', async () => {
+    const { processDirect } = await send(pix('transparent.failed', { status: 'EXPIRED' }));
+    const parsed = parseCheckout(CHECKOUT_SPECS.abacatepay, processDirect.mock.calls[0][0].body);
+    expect(parsed).toMatchObject({ decision: 'refused', externalId: 'pix_char_test' });
+  });
+
+  it('recusa aviso do app com status que não combina com o evento', async () => {
+    const { processDirect, status } = await send(pix('transparent.pending', { status: 'PAID' }));
+    expect(status).toHaveBeenCalledWith(400);
+    expect(processDirect).not.toHaveBeenCalled();
+  });
+
+  it('recusa evento de pagamento sem status pago', async () => {
+    const { processDirect, status } = await send(pix('transparent.completed', { status: 'PENDING' }));
+    expect(status).toHaveBeenCalledWith(400);
+    expect(processDirect).not.toHaveBeenCalled();
+  });
+});

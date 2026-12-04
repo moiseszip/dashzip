@@ -1,7 +1,7 @@
 # Campanhas Meta
 
 > **Modulo:** `packages/backend/src/modules/campaigns` | **Pagina:** `packages/frontend/src/pages/Campaigns.tsx`
-> **Ultima atualizacao:** 2026-11-22
+> **Ultima atualizacao:** 2026-12-01
 > **Status:** Revisao
 
 ---
@@ -21,9 +21,10 @@ Item **Campanhas** no menu lateral (entra com a branch `visual-organizacao`). Ro
 1. Abas por nível: Contas, Campanhas, Conjuntos e Anúncios. Selecionar linhas filtra o nível seguinte (`parentIds`).
 2. Botão **Data** igual ao do Resultado (`ResultDatePicker`): predefinidos (hoje, ontem, últimos 7 e 30 dias, este mês, mês passado), calendário de intervalo em dois cliques, até 92 dias, Aplicar/Limpar. A tela pede sempre `since`/`until`; o padrão é hoje.
 3. Filtros de status e busca por nome. A ordenação é feita na tela. A tabela mostra 25 linhas por página (o total e a seleção "todos" valem para o filtro inteiro).
-4. Ações por linha no menu **⋮** à esquerda do Status: ativar, pausar, mudar orçamento (diário ou total, quando o orçamento é do próprio nível), ver o nível seguinte e abrir no Gerenciador de Anúncios. Pausar e ativar pedem confirmação no diálogo do app; orçamento confirma no diálogo com antes e depois. O resultado aparece em aviso de sucesso ou erro. Ações em lote: pausar e ativar até 40 itens, com um resultado por item.
+4. Ações por linha no menu **⋮** à esquerda do Status: ativar, pausar, mudar orçamento (diário ou total, quando o orçamento é do próprio nível), ver o nível seguinte e abrir no Gerenciador de Anúncios. Pausar e ativar pedem confirmação. O diálogo de orçamento mostra o antes e depois. A pausa e a ativação em lote cobrem toda a seleção, com progresso e resultado por item. A seleção mantém os itens sem confirmação para facilitar a conferência.
 5. Coluna **Status** com o status efetivo da Meta e ponto colorido (verde ativo, cinza pausado, âmbar em análise, vermelho com problema). A coluna **Nome** tem largura ajustável arrastando a borda do cabeçalho (teclado: setas; duplo clique volta ao padrão); a largura fica salva por usuário no navegador.
 6. Em **Contas de anúncio**, a tela lista as contas que o token do System User enxerga e o usuário marca as do painel.
+7. **Última mudança**, à esquerda de **Orçamento** em campanhas e conjuntos, mostra data e hora no fuso do painel, vendas e ROI do período que estava aberto e o orçamento anterior na moeda da conta. No celular, fica acima do orçamento no card.
 
 ### 2.3 Permissoes
 
@@ -46,18 +47,17 @@ Só o dono do painel (`workspaces.user_id`). Painel redirecionado (legado) respo
 | RN-11 | Ação só em conta do painel | Objeto de conta fora do painel | Item recusado com `OBJECT_NOT_IN_DASHBOARD`. Nada é enviado à Meta |
 | RN-12 | Orçamento no nível certo | Orçamento diário num conjunto de campanha CBO (ou o inverso) | Item recusado com `BUDGET_NOT_ON_THIS_LEVEL` |
 | RN-13 | Teste sem aplicar | `validateOnly: true` | Envia `execution_options=["validate_only"]`. A Meta valida e nada muda |
-| RN-14 | Lote | Até 40 itens | Executados em série. Um erro de limite da Meta (`RATE_LIMITED`) interrompe os restantes, que voltam com `SKIPPED` |
+| RN-14 | Lote | Até 40 itens por requisição | A tela envia blocos sequenciais de 10. `RATE_LIMITED` interrompe o envio. O resultado preserva as confirmações anteriores e indica os itens pulados |
 
 ## 4. Modelo de Dados
 
 ### 4.1 Tabelas Principais
 
-Nenhuma tabela nova.
-
 - `facebook_connections`: uma linha por conta vinculada ao painel (`workspace_id`, `ad_account_id`, `access_token` cifrado, `account_currency`, `account_timezone`, `is_active`). É a mesma usada pelo Resultado.
 - `dashboard_finance_settings`: taxa do checkout, imposto sobre vendas e custo sobre mídia USD.
 - `sales`: `status`, `amount`, `currency`, `metadata` (taxa), `utm_campaign`, `utm_medium`, `utm_content`, `ad_id` e `session_id`.
 - `tracking_sessions`: as UTMs de entrada, ligadas por `sale_id`. A busca é por `sale_id`, então também acha sessões que ficaram em painéis legados redirecionados.
+- `campaign_last_changes`: último registro confirmado por painel, nível e objeto. O painel guarda os valores exibidos na hora da alteração manual. O registro só é atualizado depois de confirmação da Meta. O orçamento anterior vem da leitura da Meta quando a ação já consulta o objeto.
 
 ### 4.2 Relacionamentos
 
@@ -87,6 +87,7 @@ Query:
 | `days` | `7` \| `30` \| `90` | ou `since` + `until` |
 | `since`, `until` | `YYYY-MM-DD` | dias de São Paulo, até 92 dias, `until` ≤ hoje |
 | `parentIds` | lista separada por vírgula | IDs do nível de cima (conta `act_…`, campanha ou conjunto) |
+| `includeIdle` | `1` | Inclui também os pausados sem entrega e sem venda no período. Usado pelas ações em massa de [Acompanhamento de testes](../26-tests/tests.md); a tela de Campanhas não envia |
 | `status` | `ACTIVE`, `PAUSED`, `ARCHIVED` (vírgula) | filtra pelo `status` configurado |
 | `q` | texto | nome contém, sem diferenciar maiúsculas |
 
@@ -162,7 +163,9 @@ interface Metrics {
 
 `accounts` sempre traz todas as contas ativas do painel, independente do nível. No nível `account`, cada linha também corresponde a uma delas.
 
-Linhas incluídas: objetos com entrega no período **ou** com `status` ACTIVE, mais os que receberam venda atribuída. No nível de anúncio, sem `parentIds`, só aparecem anúncios com entrega ou venda no período (limite da Meta).
+Linhas de campanha e conjunto trazem `lastChange` com `at`, `period`, `sales`, `roi` e `budget` (`amount`, `kind`, `currency`). Até a primeira edição registrada, o valor é `null`.
+
+Linhas incluídas: objetos com entrega no período **ou** com `status` ACTIVE, mais os que receberam venda atribuída. Com `includeIdle=1` entram todos os objetos listados pela Meta, mesmo pausados e sem movimento. No nível de anúncio, sem `parentIds`, só aparecem anúncios com entrega ou venda no período (limite da Meta).
 
 #### POST `/actions`
 
@@ -182,7 +185,9 @@ Linhas incluídas: objetos com entrega no período **ou** com `status` ACTIVE, m
 }
 ```
 
-`row` é o estado lido da Meta depois da mudança. Com `validateOnly`, é o estado atual.
+`row` contém os campos confirmados pela escrita. Uma alteração de status devolve o status configurado e deixa `effectiveStatus` vazio até a próxima leitura da lista. Uma alteração de orçamento devolve apenas o campo alterado. Com `validateOnly`, `row` contém o estado lido antes da validação.
+
+A tela envia `changeContext` opcional em cada item, com `since`, `until` e os valores da linha antes da operação. Após a confirmação de uma edição manual, `row.lastChange` traz o registro salvo. Se a escrita na Meta concluir e o registro falhar, o item retorna `ok: true` e `lastChangeError: true`.
 
 Códigos de erro estáveis: `OBJECT_NOT_IN_DASHBOARD`, `BUDGET_NOT_ON_THIS_LEVEL`, `INVALID_VALUE`, `UNSUPPORTED_CURRENCY`, `TOKEN_INVALID`, `MISSING_PERMISSION`, `ACCOUNT_RESTRICTED`, `RATE_LIMITED`, `LOW_BUDGET`, `HIGH_BUDGET`, `META_REJECTED` (com a mensagem da Meta), `META_UNAVAILABLE`, `SKIPPED`.
 
@@ -215,20 +220,20 @@ Contas novas são verificadas na Meta e gravadas com o token que as enxerga (ou 
 
 ### 5.2 Logica do Service
 
-- `CampaignsService.objects` lê, em paralelo por conta, a hierarquia (`/campaigns`, `/adsets`, `/ads` com status e orçamento), os Insights do nível pedido por dia (`time_increment=1`) e os dados da conta. Converte por dia com a PTAX, atribui as vendas e monta as linhas. Os Insights ficam 5 min em cache por conta × nível × período. Cada ação limpa o cache das contas afetadas.
+- `CampaignsService.objects` lê, em paralelo por conta, a hierarquia (`/campaigns`, `/adsets`, `/ads` com status e orçamento), os Insights do nível pedido por dia (`time_increment=1`) e os dados da conta. Converte por dia com a PTAX, atribui as vendas e monta as linhas. Os Insights ficam 5 min em cache por conta × nível × período. A conta e as listas de campanhas e conjuntos são compartilhadas entre níveis e períodos por 5 min. Cada ação limpa os caches da conta afetada.
 - A atribuição (`campaign-attribution.ts`) é pura e testada. O faturamento de cada objeto usa o mesmo `salesTotals` do Resultado, então taxa, imposto e devoluções seguem uma regra só.
-- `CampaignActionsService` lê o objeto (`account_id`, orçamento da campanha), confere a conta no painel e grava com o token daquela conta.
+- `CampaignActionsService` usa o vínculo observado na listagem da Meta para ativar ou pausar em uma chamada. Sem esse vínculo em cache, consulta o objeto. Orçamento sempre verifica o nível e o tipo atuais em uma leitura. A escrita usa o token da conta ativa do painel.
 
 ## 6. Implementacao no Frontend
 
 Tela em `packages/frontend/src/pages/Campaigns.tsx` (rota `/campaigns/meta`). Ela consome o contrato acima e filtra por conta, campanha e conjunto na própria tela. Peças compartilhadas com o Acompanhamento de testes:
 
 - `components/summary/ResultDatePicker.tsx`: seletor de data padrão do app (Resultado, Testes, Campanhas, Vendas). `showCompare={false}` esconde "Comparar com o último período" onde a tela não compara; `align="end"` para botão na borda direita.
-- `components/campaigns/CampaignRowControls.tsx`: `CampaignStatusBadge`, `CampaignActionsMenu` (⋮) e `StatusConfirmDialog`. Usam o mesmo `POST /actions`; nenhuma API nova.
+- `components/campaigns/CampaignRowControls.tsx`: `CampaignStatusBadge`, `CampaignActionsMenu` (⋮) e `StatusConfirmDialog`. Usam `POST /actions`. A confirmação atualiza as linhas em cache de Campanhas e Testes. A leitura completa acontece na próxima consulta ou ao clicar em Atualizar.
 - `components/table/ColumnResizeHandle.tsx` + `hooks/useColumnWidth.ts`: coluna arrastável, largura em `localStorage` com chave por usuário (`dashzip:<userId>:col-width:<nome>`), com try/catch.
 - `components/table/TablePagination.tsx` + `lib/pagination.ts`: 25 linhas por página.
 
-Nada disso grava histórico de campanha: os números continuam vindo da Meta na hora.
+O registro de **Última mudança** fica fixo ao trocar o filtro de datas. A captura começa após a implantação e cobre edições manuais de campanhas e conjuntos pelo Dash.zip, incluindo as feitas em Acompanhamento de testes. Regras automáticas e edições pelo Gerenciador de Anúncios ficam fora desse registro.
 
 ## 7. Pontos de Integracao
 
@@ -243,6 +248,18 @@ Nada disso grava histórico de campanha: os números continuam vindo da Meta na 
 - Venda em USD sem PTAX: conta como venda, mas o faturamento do objeto vem `null`.
 - Paginação da Meta limitada. Período grande demais com muitos anúncios devolve o aviso para reduzir o intervalo.
 - Moedas sem centavos (ex.: JPY) não aceitam ação de orçamento (`UNSUPPORTED_CURRENCY`).
+
+### Limite de chamadas da Meta
+
+A Meta limita as chamadas por conta de anúncios e por app. Um app em `development_access` (o nível que aparece em `ads_api_access_tier`) tem cota baixa. O bloqueio é temporário e não afeta a entrega dos anúncios nem a qualidade da conta. Enquanto ele dura, o painel não lê nem altera a conta pela API.
+
+- `campaigns/meta-throttle.ts` lê `x-business-use-case-usage` por conta e por tipo (`ads_insights` e `ads_management`). Quando a Meta bloqueia ou a cota chega a 95%, o painel segura as chamadas daquele tipo até o prazo informado (5 min sem prazo após rejeição, 2 min perto do limite). O estado fica na memória da instância.
+- Telas (Resultado, Campanhas, Testes) recebem os últimos números da conta, guardados por até 3 h, com o aviso "mostrando os números das HH:MM".
+- Regras (`basis = 'rules'`) não usam número antigo. Se a conta da regra não respondeu, a execução grava o motivo em `dashboard_rule_runs.error` e não age naquela conta.
+- Pedidos iguais ao mesmo tempo (tela e regra, duas abas) dividem a mesma consulta. O gasto por hora do Resultado tem cache de 5 min.
+- O frontend mantém respostas de Campanhas, Resultado e Testes na memória e no `sessionStorage` da aba por até 1 h, com a data original da resposta. Após recarregar a aba, exibe esses dados imediatamente e busca novamente conforme o `staleTime` da tela. Vendas detalhadas não são persistidas. Encerrar a sessão limpa esse cache.
+- O frontend não busca Campanhas com o navegador ocioso; só no clique ou quando o dedo/mouse chega no link.
+- Para subir a cota: pedir **Ads Management Standard Access** na revisão do app em developers.facebook.com.
 
 ## 9. Checklist de Testes
 

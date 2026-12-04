@@ -2,6 +2,8 @@ import { BadGatewayException, BadRequestException, Injectable } from '@nestjs/co
 import { GRAPH_API_URL } from '../../shared/constants/meta-api';
 import { CacheService } from '../../shared/services/cache.service';
 import { EncryptionService } from '../../shared/services/encryption.service';
+import { classifyMetaError } from '../campaigns/meta-graph.client';
+import { adsUseCase, noteRateLimited, noteUsage, rateLimitMessage, throttleRemainingMs } from '../campaigns/meta-throttle';
 import { CampaignDay, shiftDay } from './finance-totals';
 
 interface MetaAccount {
@@ -110,11 +112,21 @@ export class MetaSpendService {
   private async graph<T>(id: string, path: string, token: string, params: Record<string, string>): Promise<T> {
     const account = id.replace(/^act_/, '');
     if (!/^\d{5,22}$/.test(account)) throw new BadRequestException('ID de conta de anúncios inválido.');
+    const useCase = adsUseCase(path);
+    const wait = throttleRemainingMs(account, Date.now(), useCase);
+    if (wait > 0) throw new BadGatewayException(rateLimitMessage(wait));
     const response = await fetch(`${GRAPH_API_URL}/act_${account}${path}?${new URLSearchParams(params)}`, {
       headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(10_000),
     });
+    noteUsage(response.headers.get('x-business-use-case-usage'));
     if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      if (classifyMetaError(response.status, body).code === 'RATE_LIMITED') {
+        const now = Date.now();
+        if (throttleRemainingMs(account, now, useCase) === 0) noteRateLimited(account, now, useCase);
+        throw new BadGatewayException(rateLimitMessage(throttleRemainingMs(account, now, useCase)));
+      }
       if ([400, 401, 403].includes(response.status)) {
         throw new BadRequestException('A Meta recusou a leitura. Confira o ID da conta e a permissão ads_read.');
       }

@@ -14,6 +14,7 @@ import {
   EMPTY_DELIVERY, fromMinor, Hierarchy, InsightRecord, Level, Metrics, PerformanceBasis, revenueOf, sumMetrics, UtmSource,
 } from './campaign-attribution';
 import { MetaGraphClient, MetaGraphError } from './meta-graph.client';
+import { CampaignLastChange, hasChangeColumn, readCampaignLastChanges } from './campaign-last-change';
 import { storedIds } from '../wiapy/wiapy-sales';
 import { WiapySalesService } from '../wiapy/wiapy-sales.service';
 
@@ -29,6 +30,8 @@ export interface ObjectsQuery {
   since?: string;
   until?: string;
   parentIds?: string[];
+  /** Inclui pausados sem entrega no período (para ações em massa nos filhos de uma campanha). */
+  includeIdle?: boolean;
   status?: string[];
   q?: string;
   /**
@@ -37,6 +40,7 @@ export interface ObjectsQuery {
    * com o banco.
    */
   liveSales?: boolean;
+  includeLastChange?: boolean;
 }
 
 export interface AccountInfo {
@@ -68,7 +72,7 @@ export interface ObjectMeta {
   createdTime: string | null;
 }
 
-export type CampaignRow = ObjectMeta & Metrics;
+export type CampaignRow = ObjectMeta & Metrics & { lastChange?: CampaignLastChange | null };
 
 export interface TestCell {
   spendNative: number | null;
@@ -213,6 +217,7 @@ interface Insight extends InsightRecord {
 
 /** O que uma conta devolveu da Meta para um nível e período. Vai para o cache. */
 interface AccountSnapshot {
+  campaignDays?: [string, [string, DeliveryMetrics][]][];
   info: AccountInfo;
   objects: ObjectMeta[];
   delivery: [string, DeliveryMetrics][];
@@ -225,10 +230,18 @@ interface AccountSnapshot {
   };
 }
 
+interface AccountBase {
+  info: AccountInfo;
+  campaigns: ListedObject[];
+  adsets: ListedObject[];
+}
+
 interface AccountResult {
   connection: Connection;
   snapshot: AccountSnapshot | null;
   error: string | null;
+  /** Aviso quando a tela recebe os últimos números porque a Meta limitou as chamadas. */
+  notice?: string;
 }
 
 const METRIC_FIELDS = 'spend,impressions,reach,frequency,inline_link_clicks,actions,video_play_actions,video_p75_watched_actions';
@@ -247,12 +260,37 @@ const LIVE_STATUSES = {
 const MAX_RANGE_DAYS = 92;
 const CACHE_RECENT_MS = 5 * 60_000;
 const CACHE_CLOSED_MS = 30 * 60_000;
+/** Últimos números de cada conta, para mostrar nas telas enquanto a Meta limita as chamadas. */
+const STALE_MS = 3 * 60 * 60_000;
+
+/** Métricas aditivas de Insights diário; reach e frequência não somam entre dias. */
+function addDailyDelivery(a: DeliveryMetrics, b: DeliveryMetrics): DeliveryMetrics {
+  return {
+    spendNative: a.spendNative + b.spendNative,
+    impressions: a.impressions + b.impressions,
+    reach: null,
+    frequency: null,
+    clicks: a.clicks + b.clicks,
+    landingPageViews: a.landingPageViews + b.landingPageViews,
+    initiateCheckouts: a.initiateCheckouts + b.initiateCheckouts,
+    videoPlays: a.videoPlays + b.videoPlays,
+    video3s: a.video3s + b.video3s,
+    video75: a.video75 + b.video75,
+  };
+}
+
+function usesLightRulesRead(basis: PerformanceBasis, ruleMetrics: readonly string[]): boolean {
+  return basis === 'rules' && !ruleMetrics.some((metric) => metric === 'reach' || metric === 'frequency');
+}
 
 const statusFilter = (values: string[]) => JSON.stringify([{ field: 'effective_status', operator: 'IN', value: values }]);
 const canonical = (accountId: string) => `act_${accountId.replace(/^act_/, '')}`;
 
 @Injectable()
 export class CampaignsService {
+  private readonly inflight = new Map<string, Promise<AccountSnapshot>>();
+  private readonly baseInflight = new Map<string, Promise<AccountBase>>();
+
   constructor(
     private readonly supabase: SupabaseService,
     private readonly encryption: EncryptionService,
@@ -283,33 +321,43 @@ export class CampaignsService {
     return { since: query.since, until: query.until };
   }
 
-  async objects(workspaceId: string, query: ObjectsQuery, basis: PerformanceBasis = 'dashboard') {
-    const timeZone = await this.timezones.get(workspaceId);
+  async objects(
+    workspaceId: string, query: ObjectsQuery, basis: PerformanceBasis = 'dashboard',
+    ruleMetrics: readonly string[] = [], overview?: { accountIds: ReadonlySet<string>; timeZone: string },
+  ) {
+    const timeZone = overview?.timeZone ?? await this.timezones.get(workspaceId);
     const { since, until } = this.resolvePeriod(query, timeZone);
     const level = query.level;
     const warnings: string[] = [];
     const db = this.supabase.getClient();
 
-    const [connections, settings, checkouts, merged] = await Promise.all([
+    const [connections, settings, checkouts, merged, lastChanges] = await Promise.all([
       db.from('facebook_connections').select('id,ad_account_id,account_name,account_currency,access_token')
         .eq('workspace_id', workspaceId).eq('is_active', true).order('created_at'),
       this.finance.readSettings(workspaceId),
       db.from('checkout_integrations').select('id,platform,use_commission_value').eq('workspace_id', workspaceId),
-      this.readSales(workspaceId, since, until, timeZone).then((stored) => (query.liveSales
+      overview ? { rows: [], warnings: [] as string[] } : this.readSales(workspaceId, since, until, timeZone).then((stored) => (query.liveSales
         ? this.wiapySales.merge(workspaceId, since, until, timeZone, stored, { statuses: ['approved', 'refunded', 'chargeback'], origins: 'fetch' })
         : { rows: stored, warnings: [] as string[] })),
+      query.includeLastChange && hasChangeColumn(level)
+        ? readCampaignLastChanges(db, workspaceId, level).catch(() => {
+          warnings.push('Não foi possível carregar a última mudança das campanhas.');
+          return null;
+        }) : null,
     ]);
     if (connections.error || checkouts.error) throw new InternalServerErrorException('Não foi possível carregar as contas do painel.');
     const sales = merged.rows;
     warnings.push(...merged.warnings);
 
-    const accounts = (connections.data ?? []) as Connection[];
+    const accounts = ((connections.data ?? []) as Connection[])
+      .filter((connection) => !overview || overview.accountIds.has(canonical(connection.ad_account_id)));
     const [sessions, results] = await Promise.all([
       this.readSessions(storedIds(sales.map((sale) => sale.id))),
-      Promise.all(accounts.map((connection) => this.loadAccount(connection, level, since, until, timeZone))),
+      Promise.all(accounts.map((connection) => this.loadAccount(connection, level, since, until, timeZone, basis !== 'rules', basis, ruleMetrics))),
     ]);
     for (const result of results) {
       if (result.error) warnings.push(`${result.connection.account_name || result.connection.ad_account_id}: ${result.error}`);
+      if (result.notice) warnings.push(result.notice);
     }
 
     const needsUSD = accounts.some((a) => a.account_currency === 'USD')
@@ -344,7 +392,7 @@ export class CampaignsService {
         const objectDelivery = delivery.get(object.id) ?? EMPTY_DELIVERY;
         const lines = attribution.byObject.get(object.id);
         const hasDelivery = objectDelivery.impressions > 0 || objectDelivery.spendNative > 0;
-        if (level !== 'account' && object.status !== 'ACTIVE' && !hasDelivery && !lines?.length) continue;
+        if (level !== 'account' && !query.includeIdle && object.status !== 'ACTIVE' && !hasDelivery && !lines?.length) continue;
 
         let spend: number | null = currency === 'BRL' ? objectDelivery.spendNative : 0;
         if (currency !== 'BRL') {
@@ -358,7 +406,11 @@ export class CampaignsService {
         }
         const mediaTax = spend === null ? null : spend * mediaTaxPercent / 100;
         const revenue = revenueOf(lines, (checkouts.data ?? []) as FinanceCheckout[], settings, exchangeRate);
-        rows.push({ ...object, ...buildMetrics(objectDelivery, spend, mediaTax, revenue, basis) });
+        rows.push({
+          ...object,
+          ...buildMetrics(objectDelivery, spend, mediaTax, revenue, basis),
+          ...(lastChanges && { lastChange: lastChanges.get(object.id) ?? null }),
+        });
       }
     }
 
@@ -372,6 +424,12 @@ export class CampaignsService {
       untrackedSales: { count: untracked.sales, grossRevenue: untracked.grossRevenue === null ? null : roundMoney(untracked.grossRevenue) },
       accounts: results.map((r) => r.snapshot?.info ?? this.basicInfo(r.connection)),
       warnings,
+      /** Contas que a Meta não devolveu (a regra registra isso no histórico). */
+      accountErrors: results.filter((r) => r.error).map((r) => ({
+        accountId: canonical(r.connection.ad_account_id),
+        name: r.connection.account_name || r.connection.ad_account_id,
+        message: r.error as string,
+      })),
     };
   }
 
@@ -392,7 +450,7 @@ export class CampaignsService {
       db.from('checkout_integrations').select('id,platform,use_commission_value').eq('workspace_id', workspaceId),
       // Como em Campanhas: com a Wiapy conectada, o período vem dela (na hora)
       // unido ao webhook. Só o banco deixava de fora as vendas que o webhook não gravou.
-      this.readSales(workspaceId, since, until, timeZone).then((stored) =>
+      this.readSales(workspaceId, since, until, timeZone, true).then((stored) =>
         this.wiapySales.merge(workspaceId, since, until, timeZone, stored, { statuses: ['approved', 'refunded', 'chargeback'], origins: 'fetch' })),
     ]);
     if (connections.error || checkouts.error) throw new InternalServerErrorException('Não foi possível carregar as contas do painel.');
@@ -403,30 +461,27 @@ export class CampaignsService {
 
     const [sessions, results] = await Promise.all([
       this.readSessions(storedIds(sales.map((sale) => sale.id))),
-      Promise.all(accounts.map((connection) => this.loadAccount(connection, 'campaign', since, until, timeZone))),
+      Promise.all(accounts.map((connection) => this.loadAccount(connection, 'campaign', since, until, timeZone, true, 'dashboard', [], true))),
     ]);
-    const daily = await Promise.all(results.map(async (result) => {
-      if (!result.snapshot) {
-        warnings.push(`${result.connection.account_name || result.connection.ad_account_id}: ${result.error}`);
-        return null;
-      }
-      try {
-        return await this.loadCampaignDays(result.connection, since, until, timeZone);
-      } catch (error) {
-        warnings.push(`${result.connection.account_name || result.connection.ad_account_id}: ${error instanceof MetaGraphError ? error.message : 'falha ao consultar a Meta.'}`);
-        return null;
-      }
-    }));
+    for (const { connection, error, notice } of results) {
+      if (notice) warnings.push(notice);
+      if (error) warnings.push(`${connection.account_name || connection.ad_account_id}: ${error}`);
+    }
 
     let quotes = new Map<string, number>();
-    if (accounts.some((a) => a.account_currency === 'USD') || sales.some((sale) => sale.currency?.toUpperCase() === 'USD')) {
+    if (results.some((r) => (r.snapshot?.info.currency ?? r.connection.account_currency)?.toUpperCase() === 'USD') || sales.some((sale) => sale.currency?.toUpperCase() === 'USD')) {
       try {
         quotes = await this.metaSpend.ptax(since, until);
       } catch {
         warnings.push('PTAX indisponível: gasto e faturamento em dólar ficam sem conversão.');
       }
     }
-    const exchangeRate = (currency: string, day: string) => (currency === 'BRL' ? 1 : currency === 'USD' ? usdRateForDay(quotes, day) : null);
+    const missingRates = new Set<string>();
+    const exchangeRate = (currency: string, day: string) => {
+      const rate = currency === 'BRL' ? 1 : currency === 'USD' ? usdRateForDay(quotes, day) : null;
+      if (rate === null) missingRates.add(currency);
+      return rate;
+    };
 
     const attribution = attribute(sales, sessions, this.mergeHierarchy(results), 'campaign');
     const byDay = (lines: AttributableSale[]) => {
@@ -449,29 +504,29 @@ export class CampaignsService {
     for (let day = since; day <= until; day = shiftDay(day, 1)) days.push(day);
 
     const rows: TestCampaignRow[] = [];
-    results.forEach((result, index) => {
+    results.forEach((result) => {
       const snapshot = result.snapshot;
-      const delivery = daily[index];
       if (!snapshot) return;
+      const delivery = new Map(snapshot.campaignDays?.map(([id, list]) => [id, new Map(list)]));
       const currency = snapshot.info.currency;
       const taxPercent = mediaTaxPercentFor({ accountId: snapshot.info.id, currency }, settings.mediaTaxRules);
       for (const object of snapshot.objects) {
-        const objectDays = delivery?.get(object.id) ?? new Map<string, DeliveryMetrics>();
+        const objectDays = delivery.get(object.id) ?? new Map<string, DeliveryMetrics>();
         const salesDays = byDay(attribution.byObject.get(object.id) ?? []);
         if (object.status !== 'ACTIVE' && objectDays.size === 0 && salesDays.size === 0) continue;
         const cells: Record<string, TestCell> = {};
-        const cellDays = delivery ? new Set([...objectDays.keys(), ...salesDays.keys()]) : days;
+        const cellDays = new Set([...objectDays.keys(), ...salesDays.keys()]);
         for (const day of cellDays) {
-          const d = delivery ? objectDays.get(day) ?? EMPTY_DELIVERY : null;
-          const rate = exchangeRate(currency, day);
-          const spend = d === null ? null : d.spendNative === 0 ? 0 : rate === null ? null : d.spendNative * rate;
+          const d = objectDays.get(day) ?? EMPTY_DELIVERY;
+          const rate = d.spendNative === 0 ? 1 : exchangeRate(currency, day);
+          const spend = rate === null ? null : d.spendNative * rate;
           const mediaTax = spend === null ? null : spend * taxPercent / 100;
           const revenue = revenueOf(salesDays.get(day), checkoutList, settings, exchangeRate);
           const ads = spend === null ? null : roundMoney(spend);
           const iof = mediaTax === null ? null : roundMoney(mediaTax);
           const { profit } = dashboardFinance(revenue.netRevenue, revenue.salesTax, revenue.productCost, ads, iof);
           cells[day] = {
-            spendNative: d ? roundMoney(d.spendNative) : null,
+            spendNative: roundMoney(d.spendNative),
             spend: ads,
             mediaTax: iof,
             grossRevenue: revenue.grossRevenue === null ? null : roundMoney(revenue.grossRevenue),
@@ -479,10 +534,10 @@ export class CampaignsService {
             salesTax: revenue.salesTax === null ? null : roundMoney(revenue.salesTax),
             profit: profit === null ? null : roundMoney(profit),
             sales: revenue.sales,
-            impressions: d ? d.impressions : null,
-            clicks: d ? d.clicks : null,
-            landingPageViews: d ? d.landingPageViews : null,
-            initiateCheckouts: d ? d.initiateCheckouts : null,
+            impressions: d.impressions,
+            clicks: d.clicks,
+            landingPageViews: d.landingPageViews,
+            initiateCheckouts: d.initiateCheckouts,
           };
         }
         rows.push({ ...object, accountName: snapshot.info.name, byDay: cells });
@@ -493,34 +548,15 @@ export class CampaignsService {
     for (const [day, lines] of byDay(attribution.untracked)) {
       untrackedByDay[day] = revenueOf(lines, checkoutList, settings, exchangeRate).sales;
     }
+    if (missingRates.size && !warnings.some((warning) => warning.startsWith('PTAX indisponível'))) {
+      warnings.push(`Cotação indisponível para valores em ${[...missingRates].join(', ')}.`);
+    }
     return {
       since, until, days, currency: 'BRL' as const, rows,
       untrackedSales: { count: Object.values(untrackedByDay).reduce((a, b) => a + b, 0), byDay: untrackedByDay },
       accounts: results.map((r) => r.snapshot?.info ?? this.basicInfo(r.connection)),
       warnings,
     };
-  }
-
-  /** Insights por campanha e dia, com as métricas da célula. Cache de 5 min (30 min se o período já fechou). */
-  private async loadCampaignDays(connection: Connection, since: string, until: string, timeZone: string) {
-    const key = `campaigns:${connection.id}:campaign-days:${since}:${until}`;
-    const cached = this.cache.get<[string, [string, DeliveryMetrics][]][]>(key);
-    const build = (entries: [string, [string, DeliveryMetrics][]][]) => new Map(entries.map(([id, list]) => [id, new Map(list)]));
-    if (cached) return build(cached);
-    const token = this.encryption.decryptIfNeeded(connection.access_token);
-    const accountId = canonical(connection.ad_account_id);
-    const rows = await this.graph.getAll<Insight>(`${accountId}/insights`, token, {
-      level: 'campaign', fields: `campaign_id,date_start,${METRIC_FIELDS}`,
-      time_range: JSON.stringify({ since, until }), time_increment: '1',
-    }, 60);
-    const map = new Map<string, [string, DeliveryMetrics][]>();
-    for (const row of rows) {
-      if (!row.campaign_id || !row.date_start) continue;
-      map.set(row.campaign_id, [...(map.get(row.campaign_id) ?? []), [row.date_start, deliveryFromInsight(row)]]);
-    }
-    const entries = [...map];
-    this.cache.set(key, entries, until >= dayInTimezone(new Date(), timeZone) ? CACHE_RECENT_MS : CACHE_CLOSED_MS);
-    return build(entries);
   }
 
   /**
@@ -570,7 +606,32 @@ export class CampaignsService {
 
   /** Limpa o cache das contas depois de uma ação, para a tela ler o estado novo. */
   invalidate(connectionId: string) {
-    this.cache.invalidateByPrefix(`campaigns:${connectionId}:`);
+    this.cache.invalidate(`campaign-base:${connectionId}`);
+    this.baseInflight.delete(`campaign-base:${connectionId}`);
+    for (const scope of ['campaigns', 'campaigns-rules-light', 'campaigns-matrix']) {
+      const prefix = `${scope}:${connectionId}:`;
+      this.cache.invalidateByPrefix(prefix);
+      for (const key of this.inflight.keys()) if (key.startsWith(prefix)) this.inflight.delete(key);
+    }
+  }
+
+  /** Vínculo observado na listagem da própria conta. */
+  isListed(accountId: string, level: Level, objectId: string) {
+    return this.cache.get<Set<string>>(`campaign-owner:${canonical(accountId)}:${level}`)?.has(objectId) ?? false;
+  }
+
+  recordAction(connectionId: string, level: Level, objectId: string,
+    row: Partial<Pick<ObjectMeta, 'status' | 'effectiveStatus' | 'dailyBudget' | 'lifetimeBudget'>>,
+  ) {
+    this.invalidate(connectionId);
+    const scopes = level === 'campaign' ? ['campaigns-stale', 'campaigns-matrix-stale'] : ['campaigns-stale'];
+    for (const scope of scopes) this.cache.updateByPrefix<{ snapshot: AccountSnapshot; at: number }>(`${scope}:${connectionId}:${level}:`, (cached) => ({
+      ...cached,
+      snapshot: {
+        ...cached.snapshot,
+        objects: cached.snapshot.objects.map((object) => object.id === objectId ? { ...object, ...row } : object),
+      },
+    }));
   }
 
   private filterRows(rows: CampaignRow[], query: ObjectsQuery) {
@@ -619,62 +680,95 @@ export class CampaignsService {
     return hierarchy;
   }
 
-  private async loadAccount(connection: Connection, level: Level, since: string, until: string, timeZone: string): Promise<AccountResult> {
+  /**
+   * Uma conta num nível e período. Pedidos iguais ao mesmo tempo (tela e regra,
+   * duas abas) dividem a mesma consulta. Se a Meta limitar as chamadas, as telas
+   * recebem os últimos números com aviso; a regra (`allowStale` falso) não age
+   * sobre número velho e registra o erro.
+   */
+  private async loadAccount(
+    connection: Connection, level: Level, since: string, until: string, timeZone: string,
+    allowStale = true, basis: PerformanceBasis = 'dashboard', ruleMetrics: readonly string[] = [], matrix = false,
+  ): Promise<AccountResult> {
     const today = dayInTimezone(new Date(), timeZone);
-    const key = `campaigns:${connection.id}:${level}:${since}:${until}`;
+    // A leitura rápida de regras não contém reach/frequency; nunca reutilizar
+    // esse snapshot na tela de Campanhas, que precisa das métricas agregadas.
+    const cacheScope = matrix ? 'campaigns-matrix' : usesLightRulesRead(basis, ruleMetrics) ? 'campaigns-rules-light' : 'campaigns';
+    const key = `${cacheScope}:${connection.id}:${level}:${since}:${until}`;
+    const staleKey = `${cacheScope}-stale:${connection.id}:${level}:${since}:${until}`;
     const cached = this.cache.get<AccountSnapshot>(key);
     if (cached) return { connection, snapshot: cached, error: null };
+    let pending = this.inflight.get(key);
+    if (!pending) {
+      const request = this.fetchAccount(connection, level, since, until, basis, ruleMetrics, matrix).then((snapshot) => {
+        if (this.inflight.get(key) === request) {
+          this.cache.set(key, snapshot, until >= today ? CACHE_RECENT_MS : CACHE_CLOSED_MS);
+          this.cache.set(staleKey, { snapshot, at: Date.now() }, STALE_MS);
+        }
+        return snapshot;
+      }).finally(() => {
+        if (this.inflight.get(key) === request) this.inflight.delete(key);
+      });
+      this.inflight.set(key, request);
+      pending = request;
+    }
     try {
-      const snapshot = await this.fetchAccount(connection, level, since, until);
-      this.cache.set(key, snapshot, until >= today ? CACHE_RECENT_MS : CACHE_CLOSED_MS);
-      return { connection, snapshot, error: null };
+      return { connection, snapshot: await pending, error: null };
     } catch (error) {
       const message = error instanceof MetaGraphError ? error.message : 'falha ao consultar a Meta.';
+      const stale = allowStale && error instanceof MetaGraphError && error.code === 'RATE_LIMITED'
+        ? this.cache.get<{ snapshot: AccountSnapshot; at: number }>(staleKey) : null;
+      if (stale) {
+        const at = new Intl.DateTimeFormat('pt-BR', { timeZone, hour: '2-digit', minute: '2-digit' }).format(new Date(stale.at));
+        const name = connection.account_name || connection.ad_account_id;
+        return { connection, snapshot: stale.snapshot, error: null, notice: `${name}: a Meta limitou as chamadas; mostrando os números das ${at}.` };
+      }
       return { connection, snapshot: null, error: message };
     }
   }
 
-  private async fetchAccount(connection: Connection, level: Level, since: string, until: string): Promise<AccountSnapshot> {
+  private async fetchAccount(
+    connection: Connection, level: Level, since: string, until: string,
+    basis: PerformanceBasis = 'dashboard', ruleMetrics: readonly string[] = [], matrix = false,
+  ): Promise<AccountSnapshot> {
     const token = this.encryption.decryptIfNeeded(connection.access_token);
     const accountId = canonical(connection.ad_account_id);
     const timeRange = JSON.stringify({ since, until });
+    // Na avaliação rápida, contas USD pedem Insights por dia para converter cada
+    // gasto pela PTAX correta. Alcance/frequência em janelas de vários dias
+    // precisam do agregado nativo, então essas regras usam a rota completa.
+    const lightRulesRead = usesLightRulesRead(basis, ruleMetrics);
+    const dailyRuleRead = lightRulesRead && connection.account_currency?.toUpperCase() !== 'BRL';
 
-    const accountCall = this.graph.get<{
-      name: string; currency: string; account_status?: number; amount_spent?: string; balance?: string; spend_cap?: string;
-    }>(accountId, token, { fields: 'name,currency,account_status,amount_spent,balance,spend_cap' });
-    const campaignsCall = this.graph.getAll<ListedObject>(`${accountId}/campaigns`, token, {
-      fields: 'id,name,status,effective_status,daily_budget,lifetime_budget,created_time', filtering: statusFilter(LIVE_STATUSES.campaigns),
-    });
-    const adsetsCall = this.graph.getAll<ListedObject>(`${accountId}/adsets`, token, {
-      fields: 'id,name,status,effective_status,daily_budget,lifetime_budget,campaign_id,created_time', filtering: statusFilter(LIVE_STATUSES.adsets),
-    });
+    const baseCall = this.loadAccountBase(connection, accountId, token);
     const adsCall = level === 'ad'
       ? this.graph.getAll<ListedObject>(`${accountId}/ads`, token, {
         fields: 'id,name,status,effective_status,adset_id,campaign_id,created_time', filtering: statusFilter(LIVE_STATUSES.ads),
       })
       : Promise.resolve([] as ListedObject[]);
     const insightsCall = this.graph.getAll<Insight>(`${accountId}/insights`, token, {
-      level, fields: `${ID_FIELDS[level]},${METRIC_FIELDS}`, time_range: timeRange,
-    });
+      level, fields: `${ID_FIELDS[level]},${METRIC_FIELDS}${(dailyRuleRead || matrix) ? ',date_start' : ''}`,
+      time_range: timeRange, ...((dailyRuleRead || matrix) ? { time_increment: '1' } : {}),
+    }, matrix ? 60 : dailyRuleRead ? 40 : undefined);
     // Mapa anúncio → conjunto → campanha de quem entregou no período (para atribuir a venda pelo anúncio).
     const adMapCall = level === 'ad'
       ? Promise.resolve(null)
-      : this.graph.getAll<Insight>(`${accountId}/insights`, token, {
-        level: 'ad', fields: 'ad_id,adset_id,campaign_id,campaign_name,adset_name', time_range: timeRange,
-      });
+      : lightRulesRead
+        ? this.graph.getAll<ListedObject>(`${accountId}/ads`, token, {
+          fields: 'id,adset_id,campaign_id',
+        })
+        : this.graph.getAll<Insight>(`${accountId}/insights`, token, {
+          level: 'ad', fields: 'ad_id,adset_id,campaign_id,campaign_name,adset_name', time_range: timeRange,
+        });
 
-    const [account, campaigns, adsets, ads, insights, adMap] = await Promise.all([
-      accountCall, campaignsCall, adsetsCall, adsCall, insightsCall, adMapCall,
+    const [{ info, campaigns, adsets }, ads, insights, adMap] = await Promise.all([
+      baseCall, adsCall, insightsCall, adMapCall,
     ]);
-    const currency = account.currency;
-    const daily = currency === 'BRL' ? null : await this.dailySpend(accountId, token, level, timeRange);
+    const currency = info.currency;
+    const daily = matrix || currency === 'BRL' ? null : dailyRuleRead
+      ? this.dailySpendFromInsights(insights, level, accountId)
+      : await this.dailySpend(accountId, token, level, timeRange);
 
-    const info: AccountInfo = {
-      id: accountId, connectionId: connection.id, name: account.name || accountId, currency,
-      accountStatus: accountStatusName(account.account_status ?? null),
-      cycleSpend: fromMinor(account.balance), totalSpend: fromMinor(account.amount_spent),
-      spendCap: account.spend_cap && Number(account.spend_cap) > 0 ? fromMinor(account.spend_cap) : null,
-    };
 
     const campaignBudget = new Map(campaigns.map((c) => [c.id, !!(Number(c.daily_budget) || Number(c.lifetime_budget))]));
     const adsetById = new Map(adsets.map((a) => [a.id, a]));
@@ -691,30 +785,36 @@ export class CampaignsService {
     for (const row of [...insights, ...(adMap ?? [])]) {
       if (row.campaign_id) seenCampaigns.add(row.campaign_id);
       if (row.adset_id && row.campaign_id) seenAdsets.set(row.adset_id, row.campaign_id);
-      if (row.ad_id && row.adset_id && row.campaign_id) seenAds.set(row.ad_id, { adsetId: row.adset_id, campaignId: row.campaign_id });
+      const adId = ('ad_id' in row ? row.ad_id : undefined) ?? ('id' in row ? row.id : undefined);
+      if (adId && row.adset_id && row.campaign_id) seenAds.set(adId, { adsetId: row.adset_id, campaignId: row.campaign_id });
     }
     hierarchy.campaigns = [...seenCampaigns];
     hierarchy.adsets = [...seenAdsets].map(([id, campaignId]) => [id, { campaignId }]);
     hierarchy.ads = [...seenAds];
 
-    const delivery: [string, DeliveryMetrics][] = [];
+    const deliveryById = new Map<string, DeliveryMetrics>();
     const insightId = (row: Insight) =>
       level === 'account' ? accountId : level === 'campaign' ? row.campaign_id : level === 'adset' ? row.adset_id : row.ad_id;
     for (const row of insights) {
       const id = insightId(row);
-      if (id) delivery.push([id, deliveryFromInsight(row)]);
+      if (!id) continue;
+      const next = deliveryFromInsight(row);
+      const prev = deliveryById.get(id);
+      deliveryById.set(id, dailyRuleRead && prev ? addDailyDelivery(prev, next) : next);
     }
+    const delivery: [string, DeliveryMetrics][] = [...deliveryById];
 
     const objects: ObjectMeta[] = [];
-    const base = { accountId, accountCurrency: currency };
+    const objectBase = { accountId, accountCurrency: currency };
     if (level === 'account') {
       objects.push({
-        ...base, id: accountId, level, name: info.name, parentId: null, campaignId: null, adsetId: null,
+        ...objectBase, id: accountId, level, name: info.name, parentId: null, campaignId: null, adsetId: null,
         status: info.accountStatus, effectiveStatus: info.accountStatus,
         dailyBudget: null, lifetimeBudget: null, budgetLevel: null, createdTime: null,
       });
     } else {
       const listed: ListedObject[] = level === 'campaign' ? campaigns : level === 'adset' ? adsets : ads;
+      this.cache.set(`campaign-owner:${accountId}:${level}`, new Set(listed.map((item) => item.id)), CACHE_CLOSED_MS);
       const byId = new Map<string, ObjectMeta>();
       for (const item of listed) {
         const campaignId = level === 'campaign' ? item.id : item.campaign_id ?? null;
@@ -722,7 +822,7 @@ export class CampaignsService {
         const budgetLevel = budgetLevelFor(campaignId);
         const ownsBudget = level === 'campaign' ? budgetLevel === 'campaign' : level === 'adset' ? budgetLevel === 'adset' : false;
         byId.set(item.id, {
-          ...base, id: item.id, level, name: item.name || item.id,
+          ...objectBase, id: item.id, level, name: item.name || item.id,
           parentId: level === 'campaign' ? accountId : level === 'adset' ? campaignId : adsetId,
           campaignId, adsetId,
           status: item.status ?? null, effectiveStatus: item.effective_status ?? null,
@@ -733,14 +833,14 @@ export class CampaignsService {
         });
       }
       // Objetos que entregaram no período mas não estão na lista (arquivados ou excluídos).
-      for (const row of insights) {
+      for (const row of matrix ? [...insights, ...(adMap ?? []) as Insight[]] : insights) {
         const id = insightId(row);
         if (!id || byId.has(id)) continue;
         const campaignId = row.campaign_id ?? null;
         const adsetId = level === 'ad' ? row.adset_id ?? null : level === 'adset' ? id : null;
         const name = level === 'campaign' ? row.campaign_name : level === 'adset' ? row.adset_name : row.ad_name;
         byId.set(id, {
-          ...base, id, level, name: name || id,
+          ...objectBase, id, level, name: name || id,
           parentId: level === 'campaign' ? accountId : level === 'adset' ? campaignId : adsetId,
           campaignId, adsetId, status: null, effectiveStatus: null,
           dailyBudget: null, lifetimeBudget: null, budgetLevel: budgetLevelFor(campaignId), createdTime: null,
@@ -753,7 +853,68 @@ export class CampaignsService {
       objects.push(...byId.values());
     }
 
-    return { info, objects, delivery, daily, hierarchy };
+    const campaignDays = new Map<string, Map<string, DeliveryMetrics>>();
+    if (matrix) {
+      for (const row of insights) {
+        const day = row.date_start;
+        const spend = Number(row.spend);
+        if (!row.campaign_id || !day || !/^\d{4}-\d{2}-\d{2}$/.test(day) || day < since || day > until
+          || typeof row.spend !== 'string' || !row.spend.trim() || !Number.isFinite(spend) || spend < 0) {
+          throw new MetaGraphError('META_UNAVAILABLE', 'A Meta retornou uma linha inválida de campanha por dia.');
+        }
+        const days = campaignDays.get(row.campaign_id) ?? new Map<string, DeliveryMetrics>();
+        if (days.has(day)) throw new MetaGraphError('META_UNAVAILABLE', 'A Meta retornou uma campanha duplicada no mesmo dia.');
+        days.set(day, deliveryFromInsight(row));
+        campaignDays.set(row.campaign_id, days);
+      }
+    }
+    return {
+      info, objects, delivery, daily, hierarchy,
+      ...(matrix && { campaignDays: [...campaignDays].map(([id, days]): [string, [string, DeliveryMetrics][]] => [id, [...days]]) }),
+    };
+  }
+
+  private loadAccountBase(connection: Connection, accountId: string, token: string): AccountBase | Promise<AccountBase> {
+    const key = `campaign-base:${connection.id}`;
+    const cached = this.cache.get<AccountBase>(key);
+    if (cached) return cached;
+    const pending = this.baseInflight.get(key);
+    if (pending) return pending;
+
+    const request = this.fetchAccountBase(connection, accountId, token).then((result) => {
+      if (this.baseInflight.get(key) === request) this.cache.set(key, result, CACHE_RECENT_MS);
+      return result;
+    }).finally(() => {
+      if (this.baseInflight.get(key) === request) this.baseInflight.delete(key);
+    });
+    this.baseInflight.set(key, request);
+    return request;
+  }
+
+  private async fetchAccountBase(connection: Connection, accountId: string, token: string): Promise<AccountBase> {
+    const [account, campaigns, adsets] = await Promise.all([
+      this.graph.get<{
+        name: string; currency: string; account_status?: number; amount_spent?: string; balance?: string; spend_cap?: string;
+      }>(accountId, token, { fields: 'name,currency,account_status,amount_spent,balance,spend_cap' }),
+      this.graph.getAll<ListedObject>(`${accountId}/campaigns`, token, {
+        fields: 'id,name,status,effective_status,daily_budget,lifetime_budget,created_time',
+        filtering: statusFilter(LIVE_STATUSES.campaigns),
+      }),
+      this.graph.getAll<ListedObject>(`${accountId}/adsets`, token, {
+        fields: 'id,name,status,effective_status,daily_budget,lifetime_budget,campaign_id,created_time',
+        filtering: statusFilter(LIVE_STATUSES.adsets),
+      }),
+    ]);
+    return {
+      info: {
+        id: accountId, connectionId: connection.id, name: account.name || accountId, currency: account.currency,
+        accountStatus: accountStatusName(account.account_status ?? null),
+        cycleSpend: fromMinor(account.balance), totalSpend: fromMinor(account.amount_spent),
+        spendCap: account.spend_cap && Number(account.spend_cap) > 0 ? fromMinor(account.spend_cap) : null,
+      },
+      campaigns,
+      adsets,
+    };
   }
 
   /** Gasto por objeto e dia, para converter pela PTAX do dia. */
@@ -762,9 +923,14 @@ export class CampaignsService {
     const rows = await this.graph.getAll<Insight>(`${accountId}/insights`, token, {
       level, fields: `${idField},spend,date_start`, time_range: timeRange, time_increment: '1',
     }, 40);
+    return this.dailySpendFromInsights(rows, level, accountId);
+  }
+
+  /** Extrai o gasto diário, inclusive quando já veio na consulta de Insights das regras. */
+  private dailySpendFromInsights(rows: Insight[], level: Level, accountId: string) {
     const byObject = new Map<string, [string, number][]>();
     for (const row of rows) {
-      const id = level === 'account' ? accountId : (row as Record<string, string | undefined>)[idField];
+      const id = level === 'account' ? accountId : (row as Record<string, string | undefined>)[`${level}_id`];
       const spend = Number(row.spend);
       if (!id || !row.date_start || !Number.isFinite(spend)) continue;
       const list = byObject.get(id) ?? [];
@@ -774,19 +940,18 @@ export class CampaignsService {
     return [...byObject];
   }
 
-  private async readSales(workspaceId: string, since: string, until: string, timeZone: string): Promise<AttributableSale[]> {
+  private async readSales(workspaceId: string, since: string, until: string, timeZone: string, includeUnpaid = false): Promise<AttributableSale[]> {
     const db = this.supabase.getClient();
     const { from, to } = dayRangeUtc(since, until, timeZone);
     const sales: AttributableSale[] = [];
     const size = 500;
     const maxRows = 25_000;
     for (let offset = 0; offset <= maxRows; offset += size) {
-      const { data, error } = await db.from('sales')
+      const query = db.from('sales')
         .select('id,external_id,order_external_id,checkout_integration_id,amount,currency,status,sold_at,metadata,payment_method,product_name,utm_campaign,utm_medium,utm_content,ad_id')
-        .eq('workspace_id', workspaceId)
-        // Pedido não pago (Pix gerado, cartão recusado) não é venda da campanha.
-        .in('status', ['approved', 'refunded', 'chargeback'])
-        .gte('sold_at', from).lt('sold_at', to)
+        .eq('workspace_id', workspaceId);
+      if (!includeUnpaid) query.in('status', ['approved', 'refunded', 'chargeback']);
+      const { data, error } = await query.gte('sold_at', from).lt('sold_at', to)
         .order('sold_at', { ascending: true }).order('id', { ascending: true })
         .range(offset, offset + size - 1);
       if (error) throw new InternalServerErrorException('Não foi possível ler as vendas.');

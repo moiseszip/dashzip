@@ -1,3 +1,4 @@
+import { SummaryService } from '../summary.service';
 import { FinanceSettings } from '../../finance/finance-totals';
 import { campaignColumnsError } from '../preferences.service';
 import { normalizeCountry, normalizeState } from '../geo';
@@ -133,6 +134,43 @@ describe('Resumo', () => {
     expect(result.charts.byPaymentMethod.map((p) => p.label)).toEqual(['Pix', 'Cartão']);
   });
 
+  it('agrupa canal e meio a partir das UTMs e preserva pedidos sem evidência', () => {
+    const orders = [
+      sale({ utm_source: 'IG', utm_medium: 'link_na_bio' }),
+      sale({ id: 'bump', amount: 20 }),
+      sale({ id: 's2', order_external_id: 'o2', utm_medium: 'Conjunto|120000000001' }),
+      sale({ id: 's3', order_external_id: 'o3', utm_source: 'instagram', utm_medium: 'DM' }),
+      sale({ id: 's4', order_external_id: 'o4', utm_source: null }),
+      sale({ id: 's5', order_external_id: 'o5', utm_source: 'app-interno' }),
+      sale({ id: 's6', order_external_id: 'o6', utm_source: 'ig', utm_medium: 'nome de conjunto' }),
+      sale({ id: 's7', order_external_id: 'o7', utm_source: null }),
+      sale({ id: 's8', order_external_id: 'o8', utm_source: 'facebook', utm_medium: 'CPC' }),
+      sale({ id: 's9', order_external_id: 'o9', utm_source: 'ig', utm_medium: 'Link na bio' }),
+      sale({ id: 's10', order_external_id: 'o10', utm_source: 'fb', utm_medium: 'paid_social' }),
+      // Aplicativo da loja: canal e meio identificados por utm_medium=app.
+      sale({ id: 's11', order_external_id: 'o11', utm_source: 'organico', utm_medium: 'app' }),
+    ];
+    const summary = buildSummary({
+      sales: orders, checkouts, settings, exchangeRate: brl, media, expensesBRL: 0,
+      tracking: { sessions: 0, checkoutClicks: 0, matchedSales: 0 },
+      sessions: new Map([
+        ['s2', { utm_source: 'FB', utm_term: 'Instagram_Reels' }],
+        ['s4', { referrer: 'https://www.google.com.br/' }],
+        ['s8', { utm_source: 'FB', utm_term: 'stl_abc', utm_content: 'Anúncio|120000000003' }],
+      ]),
+    });
+    const totals = (points: typeof summary.charts.bySalesChannel) =>
+      Object.fromEntries(points.map(({ label, sales, revenue }) => [label, [sales, revenue]]));
+    expect(totals(summary.charts.bySalesChannel)).toEqual({
+      Instagram: [5, 520], Google: [1, 100], App: [2, 200], Facebook: [1, 100],
+      'Meta (sem plataforma)': [1, 100], 'Canal não identificado': [1, 100],
+    });
+    expect(totals(summary.charts.bySalesMedium)).toEqual({
+      'Link na bio': [2, 220], 'CPC / Ads': [3, 300], DM: [1, 100],
+      'Busca do Google': [1, 100], 'App interno': [2, 200], 'Meio não identificado': [2, 200],
+    });
+  });
+
   it('gasto indisponível deixa lucro e ROI em null', () => {
     const empty = buildSummary({
       sales, sessions: new Map(), checkouts, settings, exchangeRate: brl,
@@ -226,7 +264,7 @@ describe('Layout e colunas', () => {
   it('o layout padrão tem todos os cards e gráficos, na grade', () => {
     expect(DEFAULT_LAYOUT.version).toBe(2);
     const keys = DEFAULT_LAYOUT.sections.flatMap((s) => s.items.map((i) => i.key));
-    expect(keys).toEqual(expect.arrayContaining(['grossRevenue', 'sessions', 'hourly', 'funnelMeta', 'byCountry', 'byState']));
+    expect(keys).toEqual(expect.arrayContaining(['grossRevenue', 'sessions', 'hourly', 'funnelMeta', 'byCountry', 'byState', 'bySalesChannel', 'bySalesMedium']));
     expect(DEFAULT_LAYOUT.sections.find((s) => s.key === 'tracking')?.collapsed).toBe(true);
   });
 
@@ -381,5 +419,39 @@ describe('Taxa de aprovação', () => {
 
   it('pedido de status desconhecido não entra na conta', () => {
     expect(approvalRates([{ status: 'other', lines: [{ payment_method: 'pix' }] }])[2]).toMatchObject({ generated: 0, rate: null });
+  });
+});
+
+describe('Resultado de todos os painéis', () => {
+  it('aplica os impostos de origem, conta a mesma conta Meta uma vez e recalcula ROI', async () => {
+    const service = Object.create(SummaryService.prototype) as SummaryService;
+    const panels = [{ id: 'first', name: 'Primeiro' }, { id: 'second', name: 'Segundo' }];
+    const connection = { ad_account_id: 'act_12345' };
+    const readPanel = (id: string) => ({
+      sales: [sale({ id, checkout_integration_id: null, amount: id === 'first' ? 100 : 200, customer_email: 'same@example.com' })],
+      checkouts: [],
+      settings: { ...settings, salesTaxPercent: id === 'first' ? 10 : 20 },
+      sessions: new Map(),
+      connections: [connection],
+      exchangeRate: brl,
+      expensesBRL: 0,
+      tracking: { sessions: 100, checkoutClicks: 10, matchedSales: 1 },
+      filters: { accounts: [], products: [], platforms: [] },
+      warnings: [],
+      salesSource: 'webhook',
+    });
+    const fetchMedia = jest.fn().mockResolvedValue(media);
+    Object.assign(service, {
+      campaigns: { resolvePeriod: () => ({ since: '2026-11-21', until: '2026-11-21' }) },
+      readPanel,
+      media: fetchMedia,
+    });
+
+    const response = await service.summaryAll(panels, { compare: false });
+    const cards = Object.fromEntries(response.cards.map(({ key, value }) => [key, value]));
+    expect(fetchMedia).toHaveBeenCalledTimes(1);
+    expect(cards).toMatchObject({ grossRevenue: 300, netRevenue: 290, taxes: 48.5, spend: 50, sales: 2, avgTicket: 300, sessions: 200 });
+    expect(cards.roi).toBeCloseTo(241.5 / 52);
+    expect(response.charts.approvalRate.find(({ method }) => method === 'pix')).toMatchObject({ generated: 2, rate: 1 });
   });
 });

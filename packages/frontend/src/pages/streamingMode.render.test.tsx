@@ -46,6 +46,37 @@ vi.mock('@/hooks/useSales', () => ({
     loading: false, fetching: false, error: null,
   }),
   usePurchaseEvents: () => ({ events: [], loading: false, error: null }),
+  useSaleJourney: () => ({
+    journey: {
+      lastClick: { source: 'FB', medium: 'aberto|111', campaign: 'cbo-kit-arch|1202568', content: 'ad07-depoimento|333', term: 'Instagram_Feed' },
+      steps: [{
+        at: '2026-11-21T14:50:00Z', isAd: true, returned: false, referrer: 'https://instagram.com/',
+        utm: { source: 'FB', medium: 'aberto|111', campaign: 'cbo-kit-arch|1202568', content: 'ad07-depoimento|333', term: 'Instagram_Feed' },
+        pages: [{ at: '2026-11-21T14:50:00Z', type: 'pageview', url: 'https://loja.exemplo.com/' }],
+      }, {
+        at: '2026-11-21T14:55:00Z', isAd: false, returned: false, referrer: 'https://loja.exemplo.com/',
+        utm: { source: null, medium: null, campaign: null, content: null, term: null }, pages: [],
+      }],
+      purchases: [{ at: '2026-11-20T14:50:00Z', product: 'Método Arch Premium', amount: 97, currency: 'BRL' }],
+      truncated: false,
+    },
+    loading: false, error: null,
+  }),
+  useJourneys: () => ({
+    data: {
+      summary: { orders: 1, tracked: 1, multiVisit: 1, multiAd: 0, hiddenByLastClick: 1, medianMinutes: 150, currency: 'BRL' },
+      contribution: {
+        ad: [{ id: '333', name: 'ad07-depoimento', campaign: 'cbo-kit-arch', lastClick: 0, assisted: 1, firstClick: 1, buyers: 1, lastClickRevenue: 0, assistedRevenue: 97 }],
+        adset: [], campaign: [],
+      },
+      customers: [{
+        id: 'PED-998877', name: 'Maria da Silva', email: 'maria@cliente.com', orders: 1, revenue: 97, currency: 'BRL', lastSoldAt: '2026-11-21T15:00:00Z',
+        products: ['Método Arch Premium'], lineIds: ['l1'], visits: 2, ads: ['ad07-depoimento|333'], minutesToBuy: 150,
+      }],
+      truncated: false,
+    },
+    loading: false, fetching: false, error: null,
+  }),
 }));
 
 const campaignRow = {
@@ -127,6 +158,19 @@ describe('modo streaming nas telas', () => {
     fireEvent.click(screen.getByText('Cliente 1'));
     expect(screen.getAllByText('Produto 1').length).toBeGreaterThan(0);
     expect(screen.getAllByText('R$ 97,00').length).toBeGreaterThan(0);
+    expect(screen.getByText('Jornada')).toBeInTheDocument();
+    expect(screen.queryByText(/loja\.exemplo\.com/)).toBeNull();
+    expectNoSecrets();
+  });
+
+  it('Jornada do cliente: anúncio que só assistiu aparece, com nomes mascarados', async () => {
+    const { default: Journey } = await import('./Journey');
+    render(wrap(<Journey />));
+    expect(screen.getByText(/Só assistiu/)).toBeInTheDocument();
+    expect(screen.getAllByText('2,5 h').length).toBe(2);
+    fireEvent.click(screen.getByText('Cliente 1'));
+    expect(screen.getByText('Último clique', { selector: 'h3' })).toBeInTheDocument();
+    expect(screen.getByText(/Comprou/)).toBeInTheDocument();
     expectNoSecrets();
   });
 

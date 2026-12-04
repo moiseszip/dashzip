@@ -40,6 +40,10 @@
  *     e a maior rolagem vão no campo `hm` do lote. Com ?stl_heatmap=<token>
  *     na URL, não rastreia nada e carrega o heatmap.js (heatmap-script.ts),
  *     que desenha o mapa por cima da página.
+ *   - dashzip('track', 'checkout_click', {email, phone, name}) dispara o IC com o
+ *     comprador: CAPI com hash e advanced matching do pixel; não fica gravado.
+ *     O pixel já iniciado ignora um segundo init: o dado entra em
+ *     fbq.instance.pixelsByID[id].userData, e o fbevents aplica o hash no envio.
  *   - dashzip('track', 'nome', {props}) para eventos manuais. sentinel() continua
  *     como apelido, para os snippets instalados antes da troca de nome.
  *   - Do Not Track ligado: não faz nada.
@@ -531,11 +535,25 @@ const SOURCE = `(function (w, d) {
     if (next !== a.href) a.href = next;
   }
 
-  function checkout(url, via) {
+  function matchBuyer(u) {
+    try {
+      var n = (u.name || '').trim().toLowerCase().split(/\s+/), ph = (u.phone || '').replace(/\D/g, ''), am = {}, k;
+      if (u.email) am.em = u.email.trim().toLowerCase();
+      if (ph) am.ph = ph.length < 12 ? '55' + ph : ph;
+      if (n[1]) { am.fn = n[0]; am.ln = n.pop(); }
+      loadPixel();
+      var px = w.fbq.instance && w.fbq.instance.pixelsByID[PIXEL];
+      if (px) for (k in am) px.userData[k] = am[k];
+      else w.fbq('init', PIXEL, am);
+    } catch (e) {}
+  }
+
+  function checkout(url, via, user) {
     if (icSent) return;
     icSent = true;
-    var id = uuid(), dest = String(url);
-    enqueue(event('checkout_click', { event_id: id, props: { href: dest.split('?')[0] } }), true);
+    var id = uuid(), dest = String(url), ev = event('checkout_click', { event_id: id, props: { href: dest.split('?')[0] } });
+    if (user) { ev.user = user; if (PIXEL) matchBuyer(user); }
+    enqueue(ev, true);
     mirror('InitiateCheckout', id);
     msg('checkout', 'InitiateCheckout', {
       vars: (function (v) { v.destino = dest; v.detectado_por = via; return v; })(metaVars()),
@@ -624,7 +642,7 @@ const SOURCE = `(function (w, d) {
 
   function track(name, props) {
     if (!name) return;
-    if (name === 'checkout_click') { checkout(location.href, "dashzip('track')"); return; }
+    if (name === 'checkout_click') { checkout(location.href, "dashzip('track')", props && (props.email || props.phone) ? props : 0); return; }
     enqueue(event('custom', { name: String(name), props: props || null }));
   }
 

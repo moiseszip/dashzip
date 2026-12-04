@@ -7,6 +7,7 @@ import { Bell, Check, ChevronDown, Copy, Loader2, Search } from 'lucide-react';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { NoWorkspace } from '@/components/NoWorkspace';
 import { ResultDatePicker } from '@/components/summary/ResultDatePicker';
+import { SaleJourney } from '@/components/sales/SaleJourney';
 import { useWorkspaceContext } from '@/contexts/WorkspaceContext';
 import { usePurchaseEvents, useSales, type MethodSummary, type PurchaseEvent, type SaleOrder } from '@/hooks/useSales';
 import { presetSelection, type ResultDateSelection } from '@/lib/resultDates';
@@ -14,6 +15,8 @@ import { CHECKOUT_PLATFORMS, type CheckoutPlatform } from '@/types/checkout';
 import { cn } from '@/lib/utils';
 import { Segmented } from '@/components/ui/segmented';
 import { useMask } from '@/contexts/StreamingModeContext';
+import { ALL_PANELS_LABEL } from '@/lib/pageQueries';
+import { DEFAULT_TIMEZONE } from '@/lib/timezone';
 import { StreamingHidden } from '@/components/Masked';
 
 type StatusFilter = 'all' | 'approved' | 'pending' | 'refunded';
@@ -34,12 +37,26 @@ const PAYMENT_LABEL: Record<string, string> = {
   bank_slip: 'Boleto',
 };
 
-function money(value: number, currency: string): string {
+function money(value: number | null | undefined, currency: string): string {
+  if (value == null) return '—';
   try {
     return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: currency || 'BRL' }).format(value);
   } catch {
     return `${currency} ${value.toFixed(2)}`;
   }
+}
+
+const overviewDate = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: DEFAULT_TIMEZONE, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+});
+const overviewDetailDate = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: DEFAULT_TIMEZONE, dateStyle: 'short', timeStyle: 'medium',
+});
+
+function saleDate(order: SaleOrder, detailed = false) {
+  const date = new Date(order.soldAt);
+  if (order.workspaceId) return (detailed ? overviewDetailDate : overviewDate).format(date);
+  return format(date, detailed ? "dd/MM/yyyy 'às' HH:mm:ss" : 'dd/MM HH:mm', { locale: ptBR });
 }
 
 function platformName(p: string | null): string {
@@ -61,7 +78,7 @@ function utmName(v: string | null): string | null {
 
 /** Os pedidos que chegaram pelos webhooks dos checkouts. */
 export default function Sales() {
-  const { activeWorkspace, workspaces, setActiveWorkspace } = useWorkspaceContext();
+  const { isOverview, workspaces, setActiveWorkspace } = useWorkspaceContext();
   const [searchParams, setSearchParams] = useSearchParams();
   const notificationWorkspace = searchParams.get('workspace');
   useEffect(() => {
@@ -73,13 +90,31 @@ export default function Sales() {
       return next;
     }, { replace: true });
   }, [notificationWorkspace, workspaces, setActiveWorkspace, setSearchParams]);
-  const [date, setDate] = useState<ResultDateSelection>(() => presetSelection('last7'));
+  return <SalesPage key={isOverview ? 'overview' : 'workspace'} />;
+}
+
+function SalesPage() {
+  const { activeWorkspace, isOverview, loading: workspaceLoading, workspaces } = useWorkspaceContext();
+  const [date, setDate] = useState<ResultDateSelection>(() => presetSelection(isOverview ? 'today' : 'last7'));
   const [status, setStatus] = useState<StatusFilter>('all');
   const [search, setSearch] = useState('');
-  const { data, loading, fetching, error } = useSales(date.range);
+  const [panel, setPanel] = useState('');
+  const [page, setPage] = useState(1);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  useEffect(() => {
+    if (!isOverview) return;
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setPage(1);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [isOverview, search]);
+
+  const { data, loading, fetching, error } = useSales(date.range, { panel, status, search: debouncedSearch, page });
   const { enabled: streaming, mask, scrub } = useMask();
 
   const orders = useMemo(() => {
+    if (isOverview) return data?.orders ?? [];
     const term = search.trim().toLowerCase();
     return (data?.orders ?? []).filter((o) => {
       if (status === 'refunded' ? o.status !== 'refunded' && o.status !== 'chargeback' : status !== 'all' && o.status !== status) {
@@ -92,9 +127,18 @@ export default function Sales() {
         .filter(Boolean)
         .some((v) => v!.toLowerCase().includes(term));
     });
-  }, [data, status, search, streaming, mask]);
+  }, [data, isOverview, status, search, streaming, mask]);
 
+  const hasFilters = status !== 'all' || !!search.trim() || !!panel;
   const s = data?.summary;
+  const warnings = isOverview && streaming && data?.warnings?.length
+    ? ['Alguns dados estão incompletos. Os detalhes dos avisos ficam ocultos no modo streaming.']
+    : data?.warnings ?? [];
+  const selectedPage = data?.page ?? 1;
+  const selectDate = (next: ResultDateSelection) => {
+    setDate(next);
+    setPage(1);
+  };
 
   return (
     <DashboardLayout wide>
@@ -103,26 +147,26 @@ export default function Sales() {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-semibold text-foreground">Vendas</h1>
-              <Link to="/settings?tab=notifications" aria-label="Configurar notificações de venda"
+              {!isOverview && <Link to="/settings?tab=notifications" aria-label="Configurar notificações de venda"
                 title="Configurar notificações de venda"
                 className="hidden h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/5 hover:text-foreground lg:inline-flex">
                 <Bell className="h-4 w-4" aria-hidden="true" />
-              </Link>
+              </Link>}
             </div>
             <p className="mt-1 text-sm text-muted-foreground">
-              {data?.source === 'wiapy' ? 'Pedidos da Wiapy no período, unidos aos dos webhooks' : 'Pedidos recebidos pelos webhooks dos checkouts'}
+              {isOverview ? ALL_PANELS_LABEL : data?.source === 'wiapy' ? 'Pedidos da Wiapy no período, unidos aos dos webhooks' : 'Pedidos recebidos pelos webhooks dos checkouts'}
               {fetching && !loading && <Loader2 className="ml-2 inline h-3 w-3 animate-spin" />}
             </p>
           </div>
           <div className="w-full min-w-[9rem] space-y-1 sm:w-auto">
             <p className="text-xs font-medium text-muted-foreground">Data</p>
-            <ResultDatePicker value={date} onApply={setDate} showCompare={false} align="end" className="sm:w-56" />
+            <ResultDatePicker value={date} onApply={selectDate} showCompare={false} align="end" className="sm:w-56" />
           </div>
         </div>
 
-        {!activeWorkspace ? (
+        {!isOverview && !activeWorkspace && !workspaceLoading ? (
           <NoWorkspace />
-        ) : loading ? (
+        ) : loading || (workspaceLoading && !isOverview && !activeWorkspace) ? (
           <RouteFallback label="Carregando vendas" />
         ) : error && !data ? (
           <p className="text-sm text-destructive">{scrub(error)}</p>
@@ -146,7 +190,7 @@ export default function Sales() {
                 <MethodStat label="Cartão aprovado" method={s.card} currency={s.currency} />
                 <Stat
                   label="Vendas pendentes"
-                  value={money(s.pendingAmount ?? 0, s.currency)}
+                  value={money(s.pendingAmount === undefined ? 0 : s.pendingAmount, s.currency)}
                   detail={`${s.pending} ${s.pending === 1 ? 'pedido' : 'pedidos'}`}
                   hint="Pedidos gerados que ainda não foram pagos (Pix ou boleto aguardando)"
                 />
@@ -159,7 +203,7 @@ export default function Sales() {
                 className="max-[420px]:grid max-[420px]:grid-cols-2"
                 fill
                 value={status}
-                onChange={setStatus}
+                onChange={(next) => { setStatus(next); setPage(1); }}
                 options={[
                   { value: 'all', label: 'Todas' },
                   { value: 'approved', label: 'Aprovadas' },
@@ -171,16 +215,28 @@ export default function Sales() {
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                 <input
                   value={search}
+                  maxLength={isOverview ? 150 : undefined}
                   onChange={(e) => setSearch(e.target.value)}
                   aria-label="Buscar cliente, e-mail ou produto"
                   placeholder="Buscar cliente, e-mail ou produto"
                   className="h-11 w-full rounded-md border border-foreground/10 bg-transparent pl-8 pr-3 text-base sm:h-8 sm:text-sm outline-none placeholder:text-muted-foreground focus:border-foreground/30"
                 />
               </label>
+              {isOverview && (
+                <select
+                  aria-label="Filtrar por painel"
+                  value={panel}
+                  onChange={(event) => { setPanel(event.target.value); setPage(1); }}
+                  className="h-11 max-w-full rounded-md border border-foreground/10 bg-background px-3 text-sm sm:h-8"
+                >
+                  <option value="">{ALL_PANELS_LABEL}</option>
+                  {workspaces.map(({ id, name }) => <option key={id} value={id}>{mask('workspace', name)}</option>)}
+                </select>
+              )}
             </div>
 
             {error && <p className="text-xs text-destructive">{scrub(error)}</p>}
-            {data?.warnings?.map((w) => (
+            {warnings.map((w) => (
               <p key={w} className="text-xs text-muted-foreground">{scrub(w)}</p>
             ))}
             {data?.truncated && (
@@ -190,18 +246,27 @@ export default function Sales() {
             <section className="overflow-hidden rounded-lg border border-foreground/10">
               {orders.length === 0 ? (
                 <p className="px-4 py-10 text-center text-sm text-muted-foreground">
-                  {data?.orders.length
+                  {data?.orders.length || (isOverview && hasFilters)
                     ? 'Nenhuma venda com esse filtro.'
-                    : 'Nenhuma venda neste período. As vendas entram pelo webhook do checkout configurado em Integrações.'}
+                    : isOverview ? 'Nenhuma venda neste período.' : 'Nenhuma venda neste período. As vendas entram pelo webhook do checkout configurado em Integrações.'}
                 </p>
               ) : (
                 <ul className="divide-y divide-foreground/5">
                   {orders.map((o) => (
-                    <OrderRow key={o.orderId} order={o} />
+                    <OrderRow key={o.workspaceId ? JSON.stringify([o.workspaceId, o.id]) : o.orderId} order={o} />
                   ))}
                 </ul>
               )}
             </section>
+            {isOverview && !!data?.pageCount && data.pageCount > 1 && (
+              <nav aria-label="Páginas de vendas" className="flex items-center justify-end gap-3 text-sm">
+                <button type="button" className="min-h-11 rounded-md border px-3 disabled:opacity-50"
+                  disabled={fetching || selectedPage <= 1} onClick={() => setPage(selectedPage - 1)}>Anterior</button>
+                <span aria-live="polite">{selectedPage} de {data.pageCount}</span>
+                <button type="button" className="min-h-11 rounded-md border px-3 disabled:opacity-50"
+                  disabled={fetching || selectedPage >= data.pageCount} onClick={() => setPage(selectedPage + 1)}>Próxima</button>
+              </nav>
+            )}
           </>
         )}
       </div>
@@ -288,12 +353,13 @@ function OrderRow({ order: o }: { order: SaleOrder }) {
         className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-3 py-3 text-left sm:gap-x-4 sm:px-4 text-sm transition-colors hover:bg-foreground/[0.03] md:grid-cols-[7.5rem_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
       >
         <span className="hidden text-xs text-muted-foreground tabular-nums md:block">
-          {format(new Date(o.soldAt), "dd/MM HH:mm", { locale: ptBR })}
+          {saleDate(o)}
         </span>
         <span className="min-w-0">
           <span className={cn('block truncate text-foreground', enabled && !o.customer.name && o.customer.email && 'select-none')}>{who}</span>
           <span className="block truncate text-xs text-muted-foreground">
-            <span className="md:hidden">{format(new Date(o.soldAt), "dd/MM HH:mm", { locale: ptBR })} · </span>
+            <span className="md:hidden">{saleDate(o)} · </span>
+            {o.workspaceName && <>{mask('workspace', o.workspaceName)} · </>}
             {main}
             {extra > 0 && ` + ${extra} order bump${extra > 1 ? 's' : ''}`}
           </span>
@@ -301,6 +367,11 @@ function OrderRow({ order: o }: { order: SaleOrder }) {
         <span className="hidden min-w-0 md:block">
           <span className="block truncate text-xs">{campaign ?? (o.utm.source ? o.utm.source : 'Sem UTM')}</span>
           <span className="block truncate text-xs text-muted-foreground">{ad ?? '—'}</span>
+          {o.adBefore && (
+            <span className="block truncate text-[11px] text-warning" title="O comprador visitou este anúncio até 7 dias antes da compra">
+              Anúncio antes: {mask('ad', utmName(o.adBefore.ad)) ?? mask('campaign', utmName(o.adBefore.campaign))}
+            </span>
+          )}
         </span>
         <span className="hidden min-w-0 flex-col md:flex">
           <span className={cn('text-xs', o.matched ? 'text-success' : 'text-muted-foreground')}>
@@ -338,6 +409,9 @@ function OrderDetail({ order: o }: { order: SaleOrder }) {
   return (
     <div className="border-t border-foreground/5 bg-foreground/[0.02]">
       <OrderInfo order={o} />
+      <div className="border-t border-foreground/5 px-4 py-4">
+        <SaleJourney workspaceId={o.workspaceId} lineIds={o.lineIds} fallbackUtm={{ ...o.utm, term: o.utm.term?.startsWith('stl_') ? null : o.utm.term }} />
+      </div>
       <PurchaseSection order={o} />
     </div>
   );
@@ -396,7 +470,7 @@ const PURCHASE_STATUS: Record<string, { label: string; cls: string }> = {
 };
 
 function PurchaseSection({ order: o }: { order: SaleOrder }) {
-  const { events, loading, error } = usePurchaseEvents(o.lineIds, true);
+  const { events, loading, error } = usePurchaseEvents(o.lineIds, true, o.workspaceId);
 
   return (
     <div className="space-y-3 border-t border-foreground/5 px-4 py-4">
@@ -465,8 +539,9 @@ function OrderInfo({ order: o }: { order: SaleOrder }) {
           ))}
         </ul>
         <dl className="grid grid-cols-2 gap-2 pt-2">
+          {o.workspaceName && <Field label="Painel" value={mask('workspace', o.workspaceName)} />}
           <Field label="Pedido" value={mask('id', o.orderId)} />
-          <Field label="Data" value={format(new Date(o.soldAt), "dd/MM/yyyy 'às' HH:mm:ss", { locale: ptBR })} />
+          <Field label="Data" value={saleDate(o, true)} />
         </dl>
       </div>
 

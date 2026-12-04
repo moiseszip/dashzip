@@ -127,6 +127,19 @@ describe('MetaCapiService', () => {
       expect(record.args[0][0].pixel_id).toBe('123456789012345'); // o pixel que recebeu
     });
 
+    it('InitiateCheckout leva o comprador informado pela pagina, com hash', async () => {
+      const { service } = makeService({ 'workspaces.select': { data: WORKSPACE_ROW, error: null } });
+      fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ events_received: 1, fbtrace_id: 'T' }) });
+      await service.sendWebEvents(WS, [{
+        type: 'checkout_click', eventId: 'e-ic', url: null, visitorId: VID, sessionId: SID, ip: null, userAgent: null, fbp: null, fbc: null,
+        city: null, region: null, country: null, email: ' Ana@Mail.com ', phone: '(11) 98765-4321', fullName: 'Ana Souza',
+      }]);
+      const [ic] = sentBody().data;
+      expect(ic.user_data).toMatchObject({
+        em: [sha256('ana@mail.com')], ph: [sha256('5511987654321')], fn: [sha256('ana')], ln: [sha256('souza')],
+      });
+    });
+
     it('sem a coluna pixel_id (migration ainda nao rodada), grava sem ela', async () => {
       let n = 0;
       const { service, calls } = makeService({

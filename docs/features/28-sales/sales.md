@@ -1,6 +1,6 @@
 # Vendas
 
-> **Modulo:** `packages/backend/src/modules/sales` (`sales.controller.ts`, `sales-list.ts`) | **Pagina:** `packages/frontend/src/pages/Sales.tsx` (rota `/sales`)
+> **Modulo:** `packages/backend/src/modules/sales` (`sales.controller.ts`, `sales-list.ts`, `journey.ts`, `journey.service.ts`) | **Pagina:** `packages/frontend/src/pages/Sales.tsx` (rota `/sales`)
 > **Ultima atualizacao:** 2026-11-22
 > **Status:** Revisao
 
@@ -33,12 +33,16 @@ Os pedidos que chegaram pelos webhooks dos checkouts, com o resumo do período n
 | RN-09 | Recusadas | Status `refused` (cartão negado, cancelado ou expirado antes de pagar; desde 23/11/2026) | Aparece na lista com o selo "Recusada" (filtro Todas), conta nos gerados da aprovação do meio e não entra em vendas, faturamento nem pendentes |
 | RN-07 | Faturamento líquido | Regras de taxa do painel | Mesma função do Resultado. Venda em USD usa a PTAX do dia; sem cotação ou sem as regras, o card mostra "—" e o resto da aba continua |
 | RN-08 | Limite | Mais de 2000 linhas no período | A aba avisa que mostra as 2000 mais recentes; os cards usam as mesmas linhas |
+| RN-10 | Anúncio antes | Venda sem crédito de anúncio (UTM ou `ad_id`) e com `visitor_id` | `adBefore` = último anúncio que o mesmo navegador clicou até 7 dias antes da venda. Só informa: não muda Campanhas, Resultado nem regras |
+| RN-11 | Último clique e Jornada | Detalhe aberto do pedido | Mesmo componente da [Jornada do cliente](../32-customer-journey/customer-journey.md): último clique com as UTMs e as visitas numeradas, com as compras |
 
 ## 5. API / Backend
 
 | Metodo | Path | Descricao |
 |---|---|---|
 | GET | `/api/sales?workspace_id=…&since=YYYY-MM-DD&until=YYYY-MM-DD` | Pedidos e resumo do período (`period` continua aceito) |
+| GET | `/api/sales/journey?workspace_id=…&sale_ids=…` | Último clique, visitas e compras até o pedido |
+| GET | `/api/sales/journeys?workspace_id=…&since=…&until=…` | Aba Jornada do cliente |
 | GET | `/api/sales/purchase?workspace_id=…&sale_ids=…` | Purchase do pedido como saiu para o Meta |
 
 ```ts

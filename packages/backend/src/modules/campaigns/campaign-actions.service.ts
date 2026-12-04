@@ -1,8 +1,9 @@
-import { BadRequestException, ConflictException, Injectable, InternalServerErrorException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
 import { EncryptionService } from '../../shared/services/encryption.service';
 import { SupabaseService } from '../../shared/services/supabase.service';
 import { FinanceService } from '../finance/finance.service';
 import { fromMinor, accountStatusName } from './campaign-attribution';
+import { CampaignLastChange, ChangeContext, hasChangeColumn } from './campaign-last-change';
 import { CampaignsService } from './campaigns.service';
 import { MetaErrorCode, MetaGraphClient, MetaGraphError } from './meta-graph.client';
 
@@ -21,6 +22,7 @@ export interface ActionItem {
   level: ActionLevel;
   action: ActionType;
   value?: number;
+  changeContext?: ChangeContext;
 }
 
 export interface ActionResult {
@@ -28,13 +30,15 @@ export interface ActionResult {
   ok: boolean;
   code?: ActionCode;
   message?: string;
-  row?: {
+  lastChangeError?: true;
+  row?: Partial<{
     status: string | null;
     effectiveStatus: string | null;
     dailyBudget: number | null;
     lifetimeBudget: number | null;
     budgetLevel: 'campaign' | 'adset' | null;
-  };
+    lastChange: CampaignLastChange;
+  }>;
 }
 
 interface MetaObject {
@@ -112,6 +116,8 @@ export function writeParams(item: ActionItem, object: MetaObject, currency: stri
 
 @Injectable()
 export class CampaignActionsService {
+  private readonly logger = new Logger(CampaignActionsService.name);
+
   constructor(
     private readonly supabase: SupabaseService,
     private readonly encryption: EncryptionService,
@@ -120,7 +126,7 @@ export class CampaignActionsService {
     private readonly finance: FinanceService,
   ) {}
 
-  async run(workspaceId: string, items: ActionItem[], validateOnly: boolean) {
+  async run(workspaceId: string, items: ActionItem[], validateOnly: boolean, { recordLastChange = false } = {}) {
     const connections = await this.panelConnections(workspaceId);
     const tokens = [...new Set(connections.map((c) => this.encryption.decryptIfNeeded(c.access_token)))];
     const results: ActionResult[] = [];
@@ -131,7 +137,7 @@ export class CampaignActionsService {
         continue;
       }
       try {
-        results.push(await this.runOne(item, connections, tokens, validateOnly));
+        results.push(await this.runOne(workspaceId, item, connections, tokens, validateOnly, recordLastChange));
       } catch (error) {
         const failure = this.failure(error);
         if (failure.code === 'RATE_LIMITED') stopped = true;
@@ -141,26 +147,77 @@ export class CampaignActionsService {
     return { validateOnly, results };
   }
 
-  private async runOne(item: ActionItem, connections: PanelConnection[], tokens: string[], validateOnly: boolean): Promise<ActionResult> {
-    const { object, token } = await this.readObject(item, tokens);
-    const connection = connections.find((c) => c.ad_account_id.replace(/^act_/, '') === object.account_id);
+  private async runOne(workspaceId: string, item: ActionItem, connections: PanelConnection[], tokens: string[],
+    validateOnly: boolean, recordLastChange: boolean): Promise<ActionResult> {
+    const isStatus = item.action === 'pause' || item.action === 'activate';
+    const listedConnection = connections.find((c) => this.campaigns.isListed(c.ad_account_id, item.level, item.objectId));
+    // O vínculo conta→objeto vem da Meta. Orçamentos ainda precisam confirmar o nível e o tipo atuais.
+    const current = isStatus && listedConnection && !validateOnly
+      ? null
+      : await this.readObject(item, tokens, listedConnection);
+    const account = current?.object.account_id ?? listedConnection?.ad_account_id.replace(/^act_/, '');
+    const connection = connections.find((c) => c.ad_account_id.replace(/^act_/, '') === account);
     if (!connection) throw new ActionFailure('OBJECT_NOT_IN_DASHBOARD', 'Este objeto é de uma conta que não está no painel.');
 
-    const accountToken = this.encryption.decryptIfNeeded(connection.access_token) || token;
-    const params = writeParams(item, object, connection.account_currency ?? '');
-    await this.graph.post(item.objectId, accountToken, validateOnly
-      ? { ...params, execution_options: '["validate_only"]' } : params);
-    if (!validateOnly) this.campaigns.invalidate(connection.id);
-    const updated = await this.graph.get<MetaObject>(item.objectId, accountToken, { fields: FIELDS[item.level] });
-    return { objectId: item.objectId, ok: true, row: rowOf(item.level, updated) };
+    const accountToken = this.encryption.decryptIfNeeded(connection.access_token) || current?.token || '';
+    const params = writeParams(item, current?.object ?? { id: item.objectId }, connection.account_currency ?? '');
+    const response = await this.graph.post<{ success?: boolean }>(item.objectId, accountToken, validateOnly
+      ? { ...params, execution_options: '["validate_only"]' } : params, account);
+    if (response.success !== true) throw new MetaGraphError('META_REJECTED', 'A Meta não confirmou a alteração.');
+    if (validateOnly && current) return { objectId: item.objectId, ok: true, row: rowOf(item.level, current.object) };
+
+    const at = new Date().toISOString();
+    // Status configurado é confirmado pela escrita. A entrega efetiva pode depender de revisão ou do pai.
+    const row = isStatus ? { status: params.status, effectiveStatus: null }
+      : item.action === 'set_daily_budget' ? { dailyBudget: fromMinor(params.daily_budget) }
+        : { lifetimeBudget: fromMinor(params.lifetime_budget) };
+    this.campaigns.recordAction(connection.id, item.level, item.objectId, row);
+    const result: ActionResult = { objectId: item.objectId, ok: true, row };
+    if (!recordLastChange || !hasChangeColumn(item.level)) return result;
+
+    const context = item.changeContext;
+    const before = current ? rowOf(item.level, current.object) : context;
+    const unchanged = isStatus
+      ? params.status === before?.status
+      : item.action === 'set_daily_budget'
+        ? before?.dailyBudget === fromMinor(params.daily_budget)
+        : before?.lifetimeBudget === fromMinor(params.lifetime_budget);
+    if (unchanged) return result;
+
+    const daily = before?.dailyBudget ?? null;
+    const lifetime = before?.lifetimeBudget ?? null;
+    const currency = connection.account_currency;
+    const snapshot: CampaignLastChange = {
+      at,
+      period: context ? { since: context.since, until: context.until } : null,
+      sales: context?.sales ?? null,
+      roi: context?.roi ?? null,
+      budget: currency && daily !== null ? { amount: daily, kind: 'daily', currency }
+        : currency && lifetime !== null ? { amount: lifetime, kind: 'lifetime', currency } : null,
+    };
+    // A confirmação da Meta continua válida mesmo se o banco estiver indisponível.
+    try {
+      const { data: written, error } = await this.supabase.getClient().rpc('record_campaign_last_change', {
+        p_workspace_id: workspaceId, p_level: item.level, p_object_id: item.objectId, p_changed_at: at, p_snapshot: snapshot,
+      });
+      if (error) throw error;
+      if (written) result.row = { ...row, lastChange: snapshot };
+    } catch (error) {
+      this.logger.error('Falha ao salvar a última mudança de campanha.', error);
+      result.lastChangeError = true;
+    }
+    return result;
   }
 
   /** Lê o objeto com o primeiro token do painel que o enxerga. */
-  private async readObject(item: ActionItem, tokens: string[]) {
+  private async readObject(item: ActionItem, tokens: string[], listedConnection?: PanelConnection) {
     let lastError: unknown = null;
-    for (const token of tokens) {
+    const preferred = listedConnection && this.encryption.decryptIfNeeded(listedConnection.access_token);
+    const ordered = preferred ? [preferred, ...tokens.filter((token) => token !== preferred)] : tokens;
+    for (const token of ordered) {
       try {
-        const object = await this.graph.get<MetaObject>(item.objectId, token, { fields: FIELDS[item.level] });
+        const object = await this.graph.get<MetaObject>(item.objectId, token, { fields: FIELDS[item.level] }, undefined,
+          token === preferred ? listedConnection?.ad_account_id.replace(/^act_/, '') : undefined);
         if (object.account_id) return { object, token };
       } catch (error) {
         lastError = error;

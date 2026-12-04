@@ -1,3 +1,4 @@
+import { OriginSignals, salesOrigin } from './sales-origin';
 import { BRAZIL_STATES, countryCode, countryName, normalizeCountry, normalizeState } from './geo';
 import { DEFAULT_TIMEZONE, dayInTimezone, hourInTimezone, weekdayInTimezone } from '../../shared/helpers/timezone';
 import {
@@ -24,20 +25,16 @@ export interface SeriesPoint {
   [metric: string]: string | number | null;
 }
 
-export interface SummarySale extends FinanceSale {
+export interface SummarySale extends FinanceSale, OriginSignals {
+  workspace_id?: string;
   customer_country?: string | null;
   customer_state?: string | null;
   customer_email?: string | null;
   customer_doc?: string | null;
   customer_phone?: string | null;
-  utm_source?: string | null;
-  utm_term?: string | null;
 }
 
-export interface SessionUtms {
-  utm_source?: string | null;
-  utm_term?: string | null;
-}
+export type SessionUtms = OriginSignals;
 
 export interface MediaInput {
   spend: number | null;
@@ -67,6 +64,7 @@ export interface SummaryInput {
   media: MediaInput;
   expensesBRL: number;
   tracking: TrackingInput;
+  withCharts?: boolean;
   /** Fuso do painel: dia, hora e dia da semana de cada pedido. Padrão São Paulo. */
   timeZone?: string;
 }
@@ -124,6 +122,8 @@ export const CHART_CATALOG: { key: string; label: string; category: string; hint
   { key: 'byHour', label: 'Vendas por hora', category: 'sales', hint: 'Soma dos pedidos aprovados e de seu faturamento, agrupados pela hora no fuso do painel.' },
   { key: 'byCountry', label: 'Vendas por país', category: 'sales', hint: 'Pedidos aprovados e faturamento por país. A participação divide os pedidos do país pelo total.' },
   { key: 'byState', label: 'Vendas por estado (Brasil)', category: 'sales', hint: 'Pedidos aprovados e faturamento no Brasil por UF. A participação divide os pedidos da UF pelo total brasileiro.' },
+  { key: 'bySalesChannel', label: 'Vendas por canal', category: 'sales', hint: 'Pedidos aprovados e faturamento pela plataforma de origem, com base na sessão e nas UTMs da venda.' },
+  { key: 'bySalesMedium', label: 'Vendas por meio de origem', category: 'sales', hint: 'Pedidos aprovados e faturamento por tipo de acesso, como link na bio, anúncios, DM, busca do Google e app interno.' },
   { key: 'byUtmSource', label: 'Vendas por utm_source', category: 'sales', hint: 'Pedidos aprovados e faturamento, agrupados pela origem utm_source da sessão ou da venda.' },
   { key: 'byUtmTerm', label: 'Vendas por utm_term (posicionamento)', category: 'sales', hint: 'Pedidos aprovados e faturamento, agrupados pelo posicionamento utm_term da sessão ou da venda.' },
 ];
@@ -167,7 +167,7 @@ type Order = {
 function groupOrders(sales: SummarySale[]): Order[] {
   const map = new Map<string, SummarySale[]>();
   for (const sale of sales) {
-    const key = JSON.stringify([sale.checkout_integration_id, sale.order_external_id || sale.external_id || sale.id]);
+    const key = JSON.stringify([sale.workspace_id, sale.checkout_integration_id, sale.order_external_id || sale.external_id || sale.id]);
     const lines = map.get(key);
     if (lines) lines.push(sale);
     else map.set(key, [sale]);
@@ -323,12 +323,15 @@ export interface SummaryNumbers {
   charts: Record<string, SeriesPoint[]>;
 }
 
-export function buildSummary(input: SummaryInput): SummaryNumbers {
-  const { sales, settings, checkouts, exchangeRate: rate, media, tracking } = input;
+export type SummarySalesTotals = Pick<ReturnType<typeof salesTotals>,
+  'approvedOrders' | 'grossBRL' | 'checkoutNetBRL' | 'feesBRL' | 'taxesBRL' | 'productCostsBRL'>;
+
+export function buildSummary(input: SummaryInput | (Omit<SummaryInput, 'checkouts' | 'settings'> & { totals: SummarySalesTotals })): SummaryNumbers {
+  const { sales, exchangeRate: rate, media, tracking } = input;
   const timeZone = input.timeZone ?? DEFAULT_TIMEZONE;
   const orders = groupOrders(sales);
   const approvedOrders = orders.filter((order) => order.status === 'approved');
-  const totals = salesTotals(sales, checkouts, settings, rate, timeZone);
+  const totals = 'totals' in input ? input.totals : salesTotals(sales, input.checkouts, input.settings, rate, timeZone);
 
   const amountOf = (order: Order) => orderAmountBRL(order, rate, timeZone);
   const sumAmounts = (list: Order[]) => list.reduce<number | null>((sum, order) => {
@@ -387,6 +390,8 @@ export function buildSummary(input: SummaryInput): SummaryNumbers {
   };
   const cards = CARD_CATALOG.map(({ key, label, unit }) => ({ key, label, unit, value: values[key] ?? null }));
 
+  if (input.withCharts === false) return { cards, charts: {} };
+
   // Faturamento por pedido aprovado, para as séries (bruto em BRL).
   const approvedWithAmount = approvedOrders.map((order) => ({ order, amount: amountOf(order) ?? 0 }));
   const count = <T extends string | number>(pick: (order: Order) => T | null, labelOf: (key: T) => string, sort: 'value' | 'key' = 'value') => {
@@ -406,6 +411,14 @@ export function buildSummary(input: SummaryInput): SummaryNumbers {
   const geo = geoBreakdown(approvedWithAmount.map(({ order, amount }) => ({ lines: order.lines, amount })));
   const generated = approvedOrders.length + pending.length + refunded.length + chargeback.length;
   const sessionOf = (order: Order) => order.lines.map((line) => input.sessions.get(line.id)).find(Boolean);
+
+  const origins = new Map(approvedOrders.map((order) => {
+    const sessions = order.lines.flatMap((line) => {
+      const session = input.sessions.get(line.id);
+      return session ? [session] : [];
+    });
+    return [order.key, salesOrigin([...sessions, ...order.lines])] as const;
+  }));
 
   // Por hora (acumulado) e por dia.
   const revenueByHour = new Array(24).fill(0);
@@ -510,6 +523,8 @@ export function buildSummary(input: SummaryInput): SummaryNumbers {
     byHour: salesByHour.map((value, hour) => ({ label: `${String(hour).padStart(2, '0')}h`, sales: value, revenue: roundMoney(revenueByHour[hour]) })),
     byCountry: geo.byCountry,
     byState: geo.byState,
+    bySalesChannel: count((order) => origins.get(order.key)!.channel, (key) => key),
+    bySalesMedium: count((order) => origins.get(order.key)!.medium, (key) => key),
     byUtmSource: count((order) => cleanSource(sessionOf(order)?.utm_source) ?? cleanSource(order.lines.find((l) => l.utm_source)?.utm_source) ?? '(sem origem)', (key) => key),
     byUtmTerm: count((order) => cleanTerm(sessionOf(order)?.utm_term) ?? cleanTerm(order.lines.find((l) => l.utm_term)?.utm_term) ?? '(sem posicionamento)', (key) => key),
   };
@@ -606,7 +621,8 @@ const DEFAULT_SECTIONS: { key: string; title: string; collapsed: boolean; items:
   { key: 'tracking', title: 'Rastreio', collapsed: true, items: CARD_CATALOG.filter((c) => c.category === 'tracking').map((c) => [c.key, 'sm']) },
   {
     key: 'charts', title: 'Gráficos', collapsed: false,
-    items: CHART_CATALOG.map((c) => [c.key, c.key === 'hourly' || c.key === 'daily' ? 'lg' : 'md']),
+    items: CHART_CATALOG.filter((c) => c.key !== 'byUtmSource' && c.key !== 'byUtmTerm')
+      .map((c) => [c.key, c.key === 'hourly' || c.key === 'daily' ? 'lg' : 'md']),
   },
 ];
 

@@ -1,7 +1,7 @@
 # Acompanhamento de testes
 
 > **Modulo:** `packages/backend/src/modules/tests` (+ `campaignDays` e `recentChanges` em `modules/campaigns`) | **Pagina:** aba Acompanhamento de testes, abaixo de Campanhas
-> **Ultima atualizacao:** 2026-11-22
+> **Ultima atualizacao:** 2026-12-01
 > **Status:** Revisao
 
 ---
@@ -26,9 +26,10 @@ Cada teste de oferta é uma campanha. A tabela mostra campanha × dia, semana ou
 7. Tabela: ⋮ (ações), **Status** (status efetivo com ponto colorido), **Campanha** (largura ajustável arrastando a borda, salva por usuário), Última mudança, Lucro, Gasto, Vendas, ROI e o lucro por coluna em degradê. Linha de total do filtro no topo. **25 campanhas por página.** Em telas a partir de 640 px as três primeiras colunas ficam presas à esquerda; no celular a tabela rola na horizontal dentro do próprio quadro.
 8. Hover na célula: gasto, custo sobre mídia, faturamento, ROI, margem, CPC, CPM, vendas, CPA e IC.
 9. Coluna "Última mudança": a mais recente por campanha; ao clicar (ou pelo ⋮), as últimas 5.
-10. Saúde do checkout quando exatamente uma oferta está marcada: `GET /api/summary/:painel?products=…` com os produtos da oferta (cards `pixConversion`, `refundRate`, `chargebackRate`, `avgTicket`, `pendingSales` e o gráfico `byPaymentMethod`).
+10. Saúde do checkout quando exatamente uma oferta está marcada: `GET /api/summary/:painel?products=…&checkoutOnly=1` com os produtos da oferta (cards `pixConversion`, `refundRate`, `chargebackRate`, `avgTicket`, `pendingSales` e o gráfico `byPaymentMethod`).
 11. Menu ⋮ por linha: ativar, pausar, mudar orçamento (diário ou total, quando o orçamento é da campanha), últimas mudanças e abrir no Gerenciador. Usa o `POST /api/campaigns/:painel/actions` (contrato 22). Ativar e pausar pedem confirmação no diálogo do app; orçamento confirma com antes e depois. Sucesso e erro aparecem em aviso.
-12. Cadastro de ofertas: nome, códigos no nome da campanha, contas e produtos.
+12. **Em massa nesta campanha** (no mesmo ⋮): ativar ou pausar todos os conjuntos, ou todos os anúncios, da campanha. O diálogo (`components/campaigns/ChildrenStatusDialog.tsx`) lê os filhos na hora em `GET /api/campaigns/:painel/objects?level=adset|ad&parentIds=<campanha>&includeIdle=1` (`includeIdle` traz também os pausados sem entrega no período, que a listagem normal esconde) e mostra quantos mudam, quantos já estão no status pedido e quantos ficam de fora (arquivado, excluído, sem status), além dos avisos da leitura. O botão só libera depois da leitura nova (sem usar a contagem em cache) e a leitura incompleta é sinalizada em vez de virar "sem conjuntos". Sempre confirma, mesmo com "não perguntar de novo". Envia só os que mudam, em blocos de 10 (`runCampaignBatch`), e para no limite da Meta. Ativar os filhos não ativa a campanha nem o conjunto pai. A regra de quem muda é `childStatusPlan` em `lib/campaigns.ts` (`childStatusPlan.test.ts`).
+13. Cadastro de ofertas: nome, códigos no nome da campanha, contas e produtos.
 
 ## 3. Regras de Negocio
 
@@ -121,14 +122,15 @@ Tela em `packages/frontend/src/pages/TestTracking.tsx` (rota `/tests`), A lógic
 
 ## 7. Pontos de Integracao
 
-- Campanhas: mesma hierarquia, mesmo cache por conta, mesma atribuição e mesmas ações.
-- Resultado: `/api/summary` com `products` para a Saúde do checkout.
+- Campanhas: mesma hierarquia, atribuição e ações. A matriz tem cache por conta e período e usa uma consulta de Insights por campanha e dia, além da leitura de IDs para atribuição por anúncio.
+- Resultado: `/api/summary` com `products` e `checkoutOnly=1` para a Saúde do checkout, sem consulta de mídia.
 - Custos: despesas e taxas aplicadas às mesmas contas.
 
 ## 8. Edge Cases e Tratamento de Erros
 
 - Banco sem a migration 20261122190000: `offers` vem vazio, todas as campanhas ficam "Sem oferta" e o resto funciona.
-- Período longo com muitas campanhas: a Meta pagina até 60 páginas de Insights por conta; acima disso, a conta vai para `warnings`.
+- A matriz só aparece quando as fontes do período concluem sem avisos. A Saúde do checkout mostra seus próprios avisos e oculta as métricas se a consulta de vendas ficar incompleta. O botão Atualizar refaz as consultas para o período selecionado, respeitando os caches dos provedores.
+- A Meta pagina até 60 páginas de Insights por conta. Cursor interrompido, linha duplicada e limite excedido tornam os dados da conta indisponíveis para o período.
 
 ## 9. Checklist de Testes
 
@@ -136,9 +138,21 @@ Tela em `packages/frontend/src/pages/TestTracking.tsx` (rota `/tests`), A lógic
 - [x] Validação e normalização do cadastro
 - [x] Log de atividades: status, orçamento pelo conjunto e System User como "dash.zip"
 - [x] Filtro, ordenação em vários níveis, agrupamento por oferta e paginação (`testFilters.test.ts`)
+- [x] Ações em massa: plano de quem muda (`childStatusPlan.test.ts`) e diálogo que lê com `includeIdle=1` e envia só os pausados/ativos necessários (`ChildrenStatusDialog.test.tsx`)
+- [ ] Ativar/pausar conjuntos e anúncios de uma campanha real na Meta (ainda não testado com dados de produção)
 - [x] Tela com dados de teste (Playwright, 1440 px e 390 px): filtros, agrupamento, ⋮ com confirmação, coluna arrastável salva, sem rolagem horizontal da página
 
 ## Colunas travadas e status compacto (25/11/2026)
 
 - Ficam travadas à esquerda: menu, status, Campanha, **Lucro** e **ROI**. Última mudança, Gasto, Vendas e os períodos rolam por baixo.
 - O status é só um ícone: bolinha verde (ativa), pausa (pausada), âmbar (em análise) ou vermelha (com problema). O nome completo aparece na dica.
+
+## Próxima etapa (planejada): visão por conjunto e anúncio, seleção e filtros
+
+Ainda não implementado. Objetivo: a mesma tabela de cohort (lucro por dia/semana/mês) também por conjunto e por anúncio, com seleção para ações em massa e para restringir a visão.
+
+1. **Nível da tabela**: abas Campanhas · Conjuntos · Anúncios. A matriz ganha `level=adset|ad` no backend (`/api/tests/:painel/matrix`), reaproveitando `fetchAccount(..., matrix=true)` com Insights por dia no nível pedido. A atribuição de venda já resolve por `adset`/`ad` (`attribute(..., level)`). O `TestRow` já tem `level`, `campaignId` e `adsetId`.
+2. **Drill-down**: clicar numa campanha abre os conjuntos dela; clicar num conjunto abre os anúncios (filtro `parentIds`, com "trilha" Campanha › Conjunto no topo).
+3. **Seleção**: checkbox por linha e "selecionar todos do filtro". Barra fixa com contagem e ações: ativar, pausar, orçamento em massa (reusar `sharedBudgetKind` e o fluxo de Campanhas) e "ver só os selecionados".
+4. **Filtro por objeto**: no popover, múltipla escolha de campanhas, conjuntos e anúncios (com busca), salvo junto dos filtros do painel. "Ver só selecionados" grava a mesma lista.
+5. **Custo na Meta**: nível de anúncio multiplica as linhas de Insights; manter o limite de 60 páginas por conta e o aviso de dados indisponíveis (RN-07). Carregar o nível de anúncio só quando a aba for aberta.

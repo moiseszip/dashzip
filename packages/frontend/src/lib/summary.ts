@@ -9,7 +9,7 @@ export type Unit = 'BRL' | 'int' | 'pct' | 'ratio';
 
 export type ChartKey =
   | 'hourly' | 'daily' | 'funnelMeta' | 'funnelTracking' | 'byProduct' | 'byPaymentMethod' | 'approvalRate'
-  | 'byDayOfWeek' | 'byHour' | 'byCountry' | 'byState' | 'byUtmSource' | 'byUtmTerm';
+  | 'byDayOfWeek' | 'byHour' | 'byCountry' | 'byState' | 'bySalesChannel' | 'bySalesMedium' | 'byUtmSource' | 'byUtmTerm';
 
 export interface SummaryCard {
   key: string;
@@ -98,6 +98,8 @@ export function summaryQuery(period: SummaryDateSelection, filters: SummaryFilte
 export const summaryApi = {
   get: (dashboardId: string, period: SummaryDateSelection, filters: SummaryFilters, compare = false) =>
     api.get<SummaryResponse>(`/summary/${dashboardId}?${summaryQuery(period, filters, compare)}`),
+  checkoutHealth: (dashboardId: string, period: SummaryDateRange, products: string[]) =>
+    api.get<SummaryResponse>(`/summary/${dashboardId}?${summaryQuery(period, { accountIds: [], platforms: [], products })}&checkoutOnly=1`),
   layout: (dashboardId: string) => api.get<LayoutResponse>(`/preferences/${dashboardId}/summary-layout`),
   saveLayout: (dashboardId: string, layout: SummaryLayout | SummaryLayoutV1) =>
     api.put<LayoutResponse>(`/preferences/${dashboardId}/summary-layout`, { layout }),

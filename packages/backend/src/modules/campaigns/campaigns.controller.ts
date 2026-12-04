@@ -1,7 +1,8 @@
 import { Body, Controller, ForbiddenException, Get, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsString, Length, Matches, ValidateNested,
+  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString,
+  Length, Matches, Min, ValidateNested,
 } from 'class-validator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthGuard } from '../../common/guards/auth.guard';
@@ -38,6 +39,32 @@ class ObjectsQueryDto {
 
   @IsOptional() @IsString() @Length(0, 100)
   q?: string;
+
+  @IsOptional() @IsIn(['1'])
+  includeIdle?: '1';
+}
+
+class ChangeContextDto {
+  @Matches(DAY) @IsDateString({ strict: true })
+  since!: string;
+
+  @Matches(DAY) @IsDateString({ strict: true })
+  until!: string;
+
+  @IsOptional() @IsInt() @Min(0)
+  sales?: number | null;
+
+  @IsOptional() @IsNumber()
+  roi?: number | null;
+
+  @IsOptional() @IsString() @Length(1, 40)
+  status?: string | null;
+
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0)
+  dailyBudget?: number | null;
+
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0)
+  lifetimeBudget?: number | null;
 }
 
 class ActionItemDto {
@@ -52,6 +79,9 @@ class ActionItemDto {
 
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 })
   value?: number;
+
+  @IsOptional() @IsObject() @ValidateNested() @Type(() => ChangeContextDto)
+  changeContext?: ChangeContextDto;
 }
 
 class ActionsDto {
@@ -97,14 +127,16 @@ export class CampaignsController {
       parentIds: q.parentIds?.split(','),
       status: q.status?.split(','),
       q: q.q,
+      includeIdle: q.includeIdle === '1',
       liveSales: true,
+      includeLastChange: true,
     });
   }
 
   @Post('actions')
   async run(@CurrentUser('id') userId: string, @Param('workspaceId', ParseUUIDPipe) id: string, @Body() body: ActionsDto) {
     await this.assertDashboard(userId, id);
-    return this.actions.run(id, body.items, body.validateOnly === true);
+    return this.actions.run(id, body.items, body.validateOnly === true, { recordLastChange: true });
   }
 
   @Get('available-accounts')

@@ -74,6 +74,16 @@ describe('parseCollectBody', () => {
     expect(batch!.events.map((e) => e.props)).toEqual([{ pct: 50 }, null, null]);
   });
 
+  it('le o comprador so no checkout_click', () => {
+    const user = { email: 'ana@mail.com', phone: '(11) 98765-4321', name: 'Ana Souza', extra: 'x' };
+    const batch = parseCollectBody(body([
+      { type: 'checkout_click', event_id: '11111111-2222-4333-8444-555555555555', user },
+      { type: 'pageview', user },
+    ]))!;
+    expect(batch.events[0].user).toEqual({ email: 'ana@mail.com', phone: '(11) 98765-4321', name: 'Ana Souza' });
+    expect(batch.events[1].user).toBeNull();
+  });
+
   it('recusa tela e idioma fora do formato', () => {
     const batch = parseCollectBody(body([{ type: 'pageview' }], { sr: '<script>', lang: 'pt BR; drop' }));
     expect(batch!.screenResolution).toBeNull();

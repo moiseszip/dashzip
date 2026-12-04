@@ -167,12 +167,17 @@ export function parseOrigin(detail: unknown): WiapyOrigin {
 
 /** Resposta de my_sales_list → página. Aceita `result.sales` ou `sales` na raiz. */
 export function parseListPage(payload: unknown): WiapyListPage {
-  const root = (payload ?? {}) as { result?: { sales?: unknown }; sales?: unknown; pagination?: { pages?: unknown } };
+  const root = (payload ?? {}) as { result?: { sales?: unknown; pagination?: { pages?: unknown } }; sales?: unknown; pagination?: { pages?: unknown } };
   const raw = Array.isArray(root.result?.sales) ? root.result!.sales : Array.isArray(root.sales) ? root.sales : null;
   if (!raw) throw new Error('Lista de vendas da Wiapy em formato inesperado.');
   const sales = (raw as WiapyListSale[]).filter((s) => s && typeof s.id === 'string' && typeof s.date === 'string' && !Number.isNaN(Date.parse(s.date)));
-  const pages = Number(root.pagination?.pages);
-  return { sales, pages: Number.isFinite(pages) && pages > 0 ? Math.floor(pages) : 1 };
+  if (sales.length !== raw.length) throw new Error('A Wiapy retornou um pedido sem ID ou data válida.');
+  const pagination = root.pagination ?? root.result?.pagination;
+  const pages = Number(pagination?.pages);
+  if (pagination && (!Number.isInteger(pages) || pages < 0 || (pages === 0 && sales.length))) {
+    throw new Error('A Wiapy retornou um total inválido de páginas.');
+  }
+  return { sales, pages: pages || 1 };
 }
 
 /**

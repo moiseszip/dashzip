@@ -66,9 +66,14 @@ describe('toSaleRow', () => {
 
 describe('parseListPage', () => {
   it('lê result.sales e pagination.pages', () => {
-    const page = parseListPage({ result: { sales: [sale(), { id: 'x' }] }, pagination: { pages: 12, count: 36, current: 1, limit: 3 } });
+    const page = parseListPage({ result: { sales: [sale()] }, pagination: { pages: 12, count: 36, current: 1, limit: 3 } });
     expect(page.pages).toBe(12);
-    expect(page.sales).toHaveLength(1); // item sem data é descartado
+    expect(page.sales).toHaveLength(1);
+  });
+
+  it('lê a paginação dentro de result e rejeita um pedido sem data', () => {
+    expect(parseListPage({ result: { sales: [sale()], pagination: { pages: 2 } } }).pages).toBe(2);
+    expect(() => parseListPage({ sales: [sale(), { id: 'x' }] })).toThrow('sem ID ou data válida');
   });
 
   it('formato inesperado vira erro (a tela cai no aviso, não em zero)', () => {

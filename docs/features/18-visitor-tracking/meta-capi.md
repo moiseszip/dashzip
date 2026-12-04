@@ -45,10 +45,10 @@ Tudo no subdominio do cliente (`track.loja.com.br`) apontado para o projeto na V
 | RN-02 | Parametro ja usado pelo cliente | Nao e trocado — exceto `utm_term`, que e a unica chave dessas plataformas |
 | RN-03 | event_id | UUID gerado na pagina para PageView e InitiateCheckout; `purchase:<pedido>` no Purchase |
 | RN-04 | Espelho no navegador | Ligado: o snippet chama `fbq('track', ..., {}, {eventID})` com o mesmo id, e o Meta deduplica. Exige tirar o `fbq('track','PageView')` do codigo base do pixel |
-| RN-05 | user_data | em, ph (com 55), fn, ln, st, zp, country e external_id em SHA-256 normalizado; IP, user agent, fbp e fbc em claro. Cidade (ct) não vai em nenhum evento |
+| RN-05 | user_data | em, ph (com 55), fn, ln, st, zp, country e external_id em SHA-256 normalizado; IP, user agent, fbp e fbc em claro quando disponíveis na visita casada. Cidade (ct) não vai em nenhum evento |
 | RN-06 | external_id | SHA-256 do `_stl_vid` — o mesmo nos tres eventos |
 | RN-07 | Estado e país | Da geolocalizacao do IP, gravada na visita (o endereço do webhook nem sempre está certo); na falta, do comprador (webhook). A cidade fica só na sessão, para relatórios |
-| RN-08 | Purchase sem visita | Sai mesmo assim, so com os dados do comprador |
+| RN-08 | Purchase sem visita | Sai mesmo assim, só com os dados do comprador; sem visita casada não há `fbc` para enviar |
 | RN-09 | Purchase duplicado | `capi_events` UNIQUE (area, evento, event_id): reserva antes de enviar; webhook reentregue nao reenvia |
 | RN-10 | Compra antiga | `event_time` > 7 dias (limite do Meta) vira a hora do envio |
 | RN-11 | Valor | `sales.amount` — respeita a opcao "usar comissao" de cada integracao |
@@ -80,6 +80,7 @@ Tudo no subdominio do cliente (`track.loja.com.br`) apontado para o projeto na V
 - **Safari 16.4+** limita a 7 dias cookies gravados por um servidor cujo IP difere do site principal — o caso da Vercel. O subdominio ainda vale pelo resto (adblock, IP real, Chrome), mas nao contorna esse limite.
 - **Plataformas que so existiam nos containers** (Wiven, Frendz, Herospark, Kavoo, PagTrust, Assiny, Yampi, Wiapy, Doppus): tem processor desde 2026-09-29 — ver secao 8.
 - **Venda que vira aprovada depois** (pendente → aprovada por atualizacao) nao dispara Purchase: os processors atuais nao promovem a venda pendente (a Hotmart registra "skipping duplicate"). O Purchase sai quando a venda e gravada ja aprovada.
+- **`fbc` no Purchase** vem da `tracking_sessions` vinculada pelo indexador `stl_<sessão>`. O valor vai em claro no `user_data` quando a visita tem cookie; não se inventa `fbc` para venda sem visita, pois o webhook não fornece o horário do clique.
 - **Painel no subdominio**: o subdominio aponta para o projeto inteiro, entao `track.loja.com.br` tambem abre a tela de login do painel.
 - **Cron diario**: no plano Hobby a Vercel so aceita cron diario; no Pro, encurtar em `vercel.json`.
 - **Containers de origem** tinham dois bugs que nao foram copiados: `state` recebia o pais (`X-GEO-Country`) e `city` era lida mas nunca gravada.

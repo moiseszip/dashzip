@@ -6,7 +6,8 @@
  * produtos e junta o status do Purchase enviado ao Meta.
  */
 
-import { normalizePaymentMethod } from '../finance/finance-totals';
+import { sumKnown, normalizePaymentMethod } from '../finance/finance-totals';
+import { AdTouch, hasAdCredit } from './journey';
 import { DEFAULT_TIMEZONE, dayInTimezone, dayRangeUtc, dayStartUtc } from '../../shared/helpers/timezone';
 
 export const SALES_PERIODS = ['today', '7', '30', '90'] as const;
@@ -32,6 +33,7 @@ export interface SaleRow {
   utm_term: string | null;
   ad_id: string | null;
   session_id: string | null;
+  visitor_id?: string | null;
   match_method: string | null;
   checkout_integration_id: string | null;
   sold_at: string;
@@ -67,6 +69,8 @@ export interface SaleOrder {
   /** A venda foi ligada a uma visita rastreada (sales.session_id). */
   matched: boolean;
   matchMethod: string | null;
+  /** A venda chegou sem anúncio na UTM (bio, DM, direto), mas o comprador visitou um anúncio até 7 dias antes. */
+  adBefore: AdTouch | null;
   purchase: PurchaseStatus;
   purchaseError: string | null;
   /** 'wiapy': o pedido só existe na Wiapy (veio da leitura na hora, não do webhook). */
@@ -77,7 +81,7 @@ export interface SaleOrder {
 export interface MethodSummary {
   /** Pedidos aprovados (sem estorno) e a soma deles. */
   approved: number;
-  approvedAmount: number;
+  approvedAmount: number | null;
   /** Todos os pedidos gerados com esse meio, em qualquer status. */
   generated: number;
   /** Pagos ÷ gerados; pago inclui os que depois foram estornados. Nulo sem pedidos. */
@@ -86,12 +90,12 @@ export interface MethodSummary {
 
 export interface SalesSummary {
   orders: number;
-  revenue: number;
+  revenue: number | null;
   /** Faturamento depois das taxas do checkout (mesma conta do Resultado). Nulo sem cotação. */
   netRevenue: number | null;
   refunded: number;
   pending: number;
-  pendingAmount: number;
+  pendingAmount: number | null;
   matched: number;
   purchaseSent: number;
   pix: MethodSummary;
@@ -145,10 +149,14 @@ export function buildOrders(
   rows: SaleRow[],
   purchases: PurchaseRow[],
   platforms: Map<string, string>,
+  /** Último anúncio antes da venda, por sales.id. */
+  adTouches: Map<string, AdTouch> = new Map(),
+  byCheckout = false,
 ): SaleOrder[] {
   const groups = new Map<string, SaleRow[]>();
   for (const row of rows) {
-    const key = row.order_external_id || row.external_id || row.id;
+    const orderId = row.order_external_id || row.external_id || row.id;
+    const key = byCheckout ? JSON.stringify([row.checkout_integration_id, orderId]) : orderId;
     const list = groups.get(key);
     if (list) list.push(row);
     else groups.set(key, [row]);
@@ -163,7 +171,7 @@ export function buildOrders(
   }
 
   const orders: SaleOrder[] = [];
-  for (const [orderId, lines] of groups) {
+  for (const lines of groups.values()) {
     // Principal primeiro, depois os order bumps.
     lines.sort((a, b) => Number(!!a.is_order_bump) - Number(!!b.is_order_bump));
     const main = lines[0];
@@ -171,7 +179,7 @@ export function buildOrders(
     const purchase = bestPurchase(lines.flatMap((l) => bySale.get(l.id) ?? []));
     orders.push({
       id: main.id,
-      orderId,
+      orderId: main.order_external_id || main.external_id || main.id,
       lineIds: lines.map((l) => l.id),
       soldAt: lines.reduce((min, l) => (l.sold_at < min ? l.sold_at : min), main.sold_at),
       status: orderStatus(lines),
@@ -195,6 +203,7 @@ export function buildOrders(
       adId: lines.find((l) => l.ad_id)?.ad_id ?? null,
       matched: !!matchedLine,
       matchMethod: matchedLine?.match_method ?? null,
+      adBefore: hasAdCredit(lines) ? null : lines.map((l) => adTouches.get(l.id)).find((t) => !!t) ?? null,
       purchase: purchase.status,
       purchaseError: purchase.error,
       source: lines.every((l) => l.source === 'wiapy') ? 'wiapy' : 'webhook',
@@ -206,31 +215,37 @@ export function buildOrders(
 
 const PAID = new Set(['approved', 'refunded', 'chargeback']);
 
-function methodSummary(orders: SaleOrder[], method: 'pix' | 'credit_card'): MethodSummary {
+function methodSummary(orders: SaleOrder[], method: 'pix' | 'credit_card', amount: (orders: SaleOrder[]) => number | null): MethodSummary {
   const list = orders.filter((o) => normalizePaymentMethod(o.paymentMethod) === method);
   const approved = list.filter((o) => o.status === 'approved');
   return {
     approved: approved.length,
-    approvedAmount: money(approved.reduce((sum, o) => sum + o.amount, 0)),
+    approvedAmount: amount(approved),
     generated: list.length,
     approvalRate: list.length ? list.filter((o) => PAID.has(o.status)).length / list.length : null,
   };
 }
 
-export function summarize(orders: SaleOrder[], netRevenue: number | null = null): SalesSummary {
+export function summarize(
+  orders: SaleOrder[], netRevenue: number | null = null, amountOf: (order: SaleOrder) => number | null = (o) => o.amount,
+): SalesSummary {
+  const amount = (group: SaleOrder[]) => {
+    const total = sumKnown(group.map(amountOf));
+    return total === null ? null : money(total);
+  };
   const approved = orders.filter((o) => o.status === 'approved');
   const pending = orders.filter((o) => o.status === 'pending');
   return {
     orders: approved.length,
-    revenue: money(approved.reduce((sum, o) => sum + o.amount, 0)),
+    revenue: amount(approved),
     netRevenue,
     refunded: orders.filter((o) => o.status === 'refunded' || o.status === 'chargeback').length,
     pending: pending.length,
-    pendingAmount: money(pending.reduce((sum, o) => sum + o.amount, 0)),
+    pendingAmount: amount(pending),
     matched: approved.filter((o) => o.matched).length,
     purchaseSent: approved.filter((o) => o.purchase === 'sent').length,
-    pix: methodSummary(orders, 'pix'),
-    card: methodSummary(orders, 'credit_card'),
+    pix: methodSummary(orders, 'pix', amount),
+    card: methodSummary(orders, 'credit_card', amount),
     currency: approved[0]?.currency ?? orders[0]?.currency ?? 'BRL',
   };
 }

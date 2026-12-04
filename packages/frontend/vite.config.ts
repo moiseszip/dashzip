@@ -1,6 +1,9 @@
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { PrivacyDocument, privacySettings } from "./src/pages/PrivacyDocument.tsx";
 
 /**
  * O navegador precisa de duas coisas do Supabase: a URL e a chave anon. Elas
@@ -9,7 +12,7 @@ import path from "path";
  * nomes diferentes. VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY continuam
  * valendo e têm prioridade, para quem já as tem configuradas.
  *
- * Só esses dois valores entram no bundle, um a um, pelo `define`. Nada de
+ * Das variáveis do servidor, só esses dois valores entram no bundle. Nada de
  * envPrefix amplo: SUPABASE_SERVICE_ROLE_KEY mora nas mesmas variáveis e não
  * pode chegar ao navegador.
  *
@@ -42,7 +45,17 @@ export default defineConfig(({ mode }) => {
         },
       },
     },
-    plugins: [react()],
+    plugins: [
+      react(),
+      {
+        name: "dashzip-public-privacy",
+        transformIndexHtml(html, context) {
+          if (context.path !== "/privacy.html") return html;
+          const markup = renderToStaticMarkup(createElement(PrivacyDocument, privacySettings(env)));
+          return html.replace("<!-- privacy-document -->", () => markup);
+        },
+      },
+    ],
     resolve: {
       alias: {
         "@": path.resolve(__dirname, "./src"),
@@ -54,6 +67,10 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       rollupOptions: {
+        input: {
+          index: path.resolve(__dirname, "index.html"),
+          privacy: path.resolve(__dirname, "privacy.html"),
+        },
         output: {
           // Bibliotecas em chunks próprios: mudam pouco entre deploys e ficam no
           // cache do navegador quando só o código do app muda. Gráficos, mapas e a

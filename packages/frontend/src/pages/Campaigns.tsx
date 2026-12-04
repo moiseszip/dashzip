@@ -1,3 +1,4 @@
+import { readCampaignView, saveCampaignView, type StatusFilter } from '@/lib/campaignView';
 import { dashboardRoi } from '@/lib/dashboardFinance';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -12,6 +13,7 @@ import {
 import {
   BulkActionBar, CampaignCard, CampaignTotalsCard, cardColumnsFrom, type CardFormat,
 } from '@/components/campaigns/CampaignCards';
+import { CampaignLastChange } from '@/components/campaigns/CampaignLastChange';
 import { ResultDatePicker } from '@/components/summary/ResultDatePicker';
 import { RouteFallback } from '@/components/RouteFallback';
 import { Segmented } from '@/components/ui/segmented';
@@ -37,6 +39,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useWorkspaceContext } from '@/contexts/WorkspaceContext';
 import { useMask } from '@/contexts/StreamingModeContext';
@@ -44,17 +47,22 @@ import { Masked } from '@/components/Masked';
 import { useColumnWidth, useColumnWidths } from '@/hooks/useColumnWidth';
 import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/hooks/use-toast';
-import { presetSelection, type ResultDateSelection } from '@/lib/resultDates';
+import type { ResultDateSelection } from '@/lib/resultDates';
 import { PAGE_SIZE, paginate } from '@/lib/pagination';
 import { cn } from '@/lib/utils';
 import {
   COLUMNS,
   accountStatusLabel,
   actionErrorMessage,
+  budgetConversionFactor,
+  campaignChangeContext,
   campaignsApi,
   formatCurrency,
   formatMetric,
   isActive,
+  parseBudgetInput,
+  runCampaignBatch,
+  sharedBudgetKind,
   type ActionItem,
   type ActionResult,
   type Level,
@@ -68,7 +76,7 @@ import {
 
 import { GRID_TABLE } from '@/components/table/gridTable';
 import { formatCreated, statusLabel, type ColumnDef, type ColumnKey, type ViewCurrency } from '@/lib/campaigns';
-import { campaignColumnsQuery, campaignsQuery } from '@/lib/pageQueries';
+import { applyCampaignChanges, campaignColumnsQuery, campaignsQuery } from '@/lib/pageQueries';
 const LEVELS: { value: Level; label: string; noun: string }[] = [
   { value: 'account', label: 'Contas', noun: 'conta' },
   { value: 'campaign', label: 'Campanhas', noun: 'campanha' },
@@ -78,8 +86,7 @@ const LEVELS: { value: Level; label: string; noun: string }[] = [
 
 const NEXT_LEVEL: Partial<Record<Level, Level>> = { account: 'campaign', campaign: 'adset', adset: 'ad' };
 
-type StatusFilter = 'all' | 'active' | 'paused';
-type SortState = { key: ColumnKey | 'name'; dir: 'asc' | 'desc' };
+type SortState = { key: ColumnKey | 'name' | 'status'; dir: 'asc' | 'desc' };
 type Selection = Record<Level, string[]>;
 
 const PREFS_KEY = 'dashzip:campaigns:prefs';
@@ -98,6 +105,10 @@ type AllPrefs = Record<Level, LevelPrefs>;
 
 const KNOWN_COLUMNS = new Set<string>(COLUMNS.map((c) => c.key));
 const DEFAULT_PREFS: LevelPrefs = { columns: DEFAULT_COLUMNS, sort: { key: 'spend', dir: 'desc' } };
+const STATUS_SORT_OPTIONS: { value: SortState['dir']; label: string }[] = [
+  { value: 'desc', label: 'Ativas primeiro' },
+  { value: 'asc', label: 'Inativas primeiro' },
+];
 const LEVEL_KEYS: Level[] = ['account', 'campaign', 'adset', 'ad'];
 
 /** Aceita o formato salvo no painel e o antigo do localStorage (um só para todos os níveis). */
@@ -106,7 +117,7 @@ function cleanLevel(raw: unknown): LevelPrefs | null {
   const value = raw as { columns?: unknown; sort?: { key?: unknown; dir?: unknown } | null };
   const columns = Array.isArray(value.columns) ? value.columns.filter((k): k is ColumnKey => typeof k === 'string' && KNOWN_COLUMNS.has(k)) : [];
   const sortKey = value.sort?.key;
-  const sort: SortState = typeof sortKey === 'string' && (sortKey === 'name' || KNOWN_COLUMNS.has(sortKey))
+  const sort: SortState = typeof sortKey === 'string' && (sortKey === 'name' || sortKey === 'status' || KNOWN_COLUMNS.has(sortKey))
     ? { key: sortKey as SortState['key'], dir: value.sort?.dir === 'asc' ? 'asc' : 'desc' }
     : DEFAULT_PREFS.sort;
   return { columns: columns.length ? columns : DEFAULT_PREFS.columns, sort };
@@ -146,6 +157,7 @@ const COLUMN_BY_KEY = new Map<ColumnKey, ColumnDef>(COLUMNS.map((c) => [c.key, c
 const DEFAULT_WIDTH: Record<string, number> = { money: 128, int: 96, pct: 104, ratio: 96, decimal: 96, date: 116 };
 const STATUS_WIDTH = 132;
 const BUDGET_WIDTH = 148;
+const LAST_CHANGE_WIDTH = 210;
 const fixed = (width: number) => ({ width, minWidth: width, maxWidth: width });
 /** Colunas travadas à esquerda: seleção, ações, status e nome. */
 const CHECK_W = 44;
@@ -229,7 +241,7 @@ export default function Campaigns() {
   const { activeWorkspace } = useWorkspaceContext();
   return (
     <DashboardLayout wide>
-      <div className="space-y-5">
+      <div className="space-y-5 md:flex md:h-[calc(100dvh-var(--app-header-h)-var(--app-bottom-nav-h)-2.5rem)] md:min-w-0 md:flex-col md:gap-5 md:space-y-0 lg:h-[calc(100dvh-3rem)]">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-semibold">Meta Ads</h1>
@@ -251,18 +263,22 @@ function CampaignsPanel({ id }: { id: string }) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { enabled: streaming, mask, scrub } = useMask();
-  const [level, setLevel] = useState<Level>('campaign');
-  const [date, setDate] = useState<ResultDateSelection>(() => presetSelection('today'));
+  const [initialView] = useState(() => readCampaignView(id));
+  const [level, setLevel] = useState<Level>(initialView.level);
+  const [date, setDate] = useState<ResultDateSelection>(initialView.date);
   const period = date.range;
   const nameColumn = useColumnWidth('campaigns:name', 320);
   const colWidths = useColumnWidths('campaigns');
   const [pageState, setPageState] = useState({ key: '', page: 1 });
   const [statusTarget, setStatusTarget] = useState<{ row: ControlRow; action: 'pause' | 'activate' } | null>(null);
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [search, setSearch] = useState(initialView.search);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialView.statusFilter);
   const [selection, setSelection] = useState<Selection>(EMPTY_SELECTION);
   const [allPrefs, setAllPrefs] = useState<AllPrefs>(readLocal);
   const [currency, setCurrencyState] = useState<ViewCurrency>(readCurrency);
+  useEffect(() => {
+    saveCampaignView(id, { level, date, search, statusFilter });
+  }, [date, id, level, search, statusFilter]);
   const setCurrency = (next: ViewCurrency) => {
     setCurrencyState(next);
     try { localStorage.setItem(CURRENCY_KEY, next); } catch { /* navegação privada */ }
@@ -306,11 +322,13 @@ function CampaignsPanel({ id }: { id: string }) {
     if (phone) window.scrollTo({ top: 0 });
   }, [level, phone]);
   const [budgetRow, setBudgetRow] = useState<ControlRow | null>(null);
-  const [bulkAction, setBulkAction] = useState<'pause' | 'activate' | null>(null);
+  const [bulkAction, setBulkAction] = useState<'pause' | 'activate' | 'budget' | null>(null);
+  const [bulkBudgetInput, setBulkBudgetInput] = useState('');
+  const [bulkProgress, setBulkProgress] = useState(0);
   const [pending, setPending] = useState<Set<string>>(new Set());
+  const tableScroll = useRef<HTMLDivElement>(null);
 
   const campaigns = campaignsQuery(id, level, period);
-  const queryKey = campaigns.queryKey;
   const query = useQuery({
     ...campaigns,
     // Trocar o período mantém a tabela na tela enquanto chega o novo (no mesmo nível).
@@ -354,6 +372,7 @@ function CampaignsPanel({ id }: { id: string }) {
     const factor = dir === 'asc' ? 1 : -1;
     return [...list].sort((a, b) => {
       if (key === 'name') return a.name.localeCompare(b.name, 'pt-BR') * factor;
+      if (key === 'status') return (Number(isActive(a)) - Number(isActive(b))) * factor;
       const av = key === 'createdTime' ? (a.createdTime ? Date.parse(a.createdTime) : null) : a[key];
       const bv = key === 'createdTime' ? (b.createdTime ? Date.parse(b.createdTime) : null) : b[key];
       if (av === null && bv === null) return 0;
@@ -366,13 +385,6 @@ function CampaignsPanel({ id }: { id: string }) {
   const filtered = !!query.data && rows.length !== query.data.rows.length;
   const totals = query.data ? (filtered ? sumRows(rows) : query.data.totals) : {};
 
-  const patchRows = (patches: Map<string, RowPatch>) => {
-    queryClient.setQueryData<ObjectsResponse>(queryKey, (current) => current && ({
-      ...current,
-      rows: current.rows.map((row) => (patches.has(row.id) ? { ...row, ...patches.get(row.id) } : row)),
-    }));
-  };
-
   const markPending = (ids: string[], on: boolean) => {
     setPending((current) => {
       const next = new Set(current);
@@ -383,24 +395,28 @@ function CampaignsPanel({ id }: { id: string }) {
 
   const single = useMutation({
     mutationFn: async (item: ActionItem): Promise<ActionResult> => {
-      const { results } = await campaignsApi.actions(id, [item]);
+      const data = query.data;
+      const before = data?.rows.find((row) => row.id === item.objectId && row.level === item.level);
+      const { results } = await campaignsApi.actions(id, [{
+        ...item,
+        changeContext: before && data ? campaignChangeContext(before, data) : undefined,
+      }]);
       return results[0] ?? { objectId: item.objectId, ok: false };
     },
     onMutate: (item) => markPending([item.objectId], true),
     onSettled: (_data, _error, item) => markPending([item.objectId], false),
-    onSuccess: (result, item) => {
+    onSuccess: async (result, item) => {
       if (!result.ok) {
         toast({ title: 'A Meta recusou a alteração', description: actionErrorMessage(result.code, result.message), variant: 'destructive' });
         return;
       }
-      if (result.row) patchRows(new Map([[item.objectId, result.row]]));
+      if (result.row) await applyCampaignChanges(id, new Map([[item.objectId, result.row]]));
       setBudgetRow(null);
       setStatusTarget(null);
       toast({
         title: item.action === 'pause' ? 'Pausado na Meta' : item.action === 'activate' ? 'Ativado na Meta' : 'Orçamento alterado na Meta',
+        description: result.lastChangeError ? 'O registro da última mudança não foi salvo.' : undefined,
       });
-      queryClient.invalidateQueries({ queryKey: ['campaigns', id] });
-      queryClient.invalidateQueries({ queryKey: ['test-matrix', id] });
     },
     onError: (error: Error & { body?: { code?: string } }) => {
       toast({ title: 'Não foi possível alterar', description: actionErrorMessage(error.body?.code, error.message), variant: 'destructive' });
@@ -408,32 +424,40 @@ function CampaignsPanel({ id }: { id: string }) {
   });
 
   const bulk = useMutation({
-    mutationFn: (items: ActionItem[]) => campaignsApi.actions(id, items),
-    onMutate: (items) => markPending(items.map((i) => i.objectId), true),
+    mutationFn: (items: ActionItem[]) => runCampaignBatch(id, items, setBulkProgress),
+    onMutate: (items) => {
+      setBulkProgress(0);
+      markPending(items.map((i) => i.objectId), true);
+    },
     onSettled: (_data, _error, items) => markPending(items.map((i) => i.objectId), false),
-    onSuccess: ({ results }) => {
+    onSuccess: async (results, items) => {
       const patches = new Map<string, RowPatch>();
-      const failed: ActionResult[] = [];
+      const succeeded = new Set<string>();
       for (const result of results) {
         if (result.ok && result.row) patches.set(result.objectId, result.row);
-        if (!result.ok) failed.push(result);
+        if (result.ok) succeeded.add(result.objectId);
       }
-      patchRows(patches);
+      await applyCampaignChanges(id, patches);
+      const target = items[0]?.level;
+      if (target) setSelection((current) => ({ ...current, [target]: current[target].filter((objectId) => !succeeded.has(objectId)) }));
       setBulkAction(null);
-      const ok = results.length - failed.length;
+      const failed = results.filter((result) => !result.ok);
+      const reason = failed.find(({ code }) => code === 'RATE_LIMITED' || code === 'UNCONFIRMED') ?? failed[0];
+      const ok = succeeded.size;
+      const historyWarning = results.some((result) => result.lastChangeError) ? 'Alguns registros da última mudança não foram salvos.' : null;
       toast({
         title: failed.length ? `${ok} de ${results.length} alterados` : `${ok} alterados`,
-        description: failed.length ? actionErrorMessage(failed[0].code, failed[0].message) : undefined,
+        description: [reason && actionErrorMessage(reason.code, reason.message), historyWarning].filter(Boolean).join(' ') || undefined,
         variant: failed.length ? 'destructive' : undefined,
       });
-      queryClient.invalidateQueries({ queryKey: ['campaigns', id] });
     },
     onError: (error: Error) => toast({ title: 'Não foi possível alterar', description: error.message, variant: 'destructive' }),
   });
 
   const selectedHere = selection[level];
-  const selectedRows = rows.filter((r) => selectedHere.includes(r.id));
-  const allChecked = rows.length > 0 && rows.every((r) => selectedHere.includes(r.id));
+  const selectedIds = new Set(selectedHere);
+  const selectedRows = rows.filter((r) => selectedIds.has(r.id));
+  const allChecked = rows.length > 0 && selectedRows.length === rows.length;
 
   const setLevelSelection = (target: Level, ids: string[]) => {
     setSelection((current) => {
@@ -460,13 +484,55 @@ function CampaignsPanel({ id }: { id: string }) {
     const dir = prefs.sort.key === key && prefs.sort.dir === 'desc' ? 'asc' : 'desc';
     updatePrefs({ sort: { key, dir } });
   };
+  const sortAria = (key: SortState['key']) =>
+    prefs.sort.key === key ? (prefs.sort.dir === 'asc' ? 'ascending' : 'descending') : undefined;
 
   const levelInfo = LEVELS.find((l) => l.value === level)!;
   const data = query.data;
+  const showLastChange = level === 'campaign' || level === 'adset';
+  const showBudget = showLastChange || level === 'account';
+  const lastChangeWidth = colWidths.widthOf('lastChange', LAST_CHANGE_WIDTH);
   const accountsById = new Map((data?.accounts ?? []).map((a) => [accountKey(a.id), a]));
   // O servidor manda as métricas em BRL; em dólar, divide pela PTAX média do período.
   const periodRate = data?.usdBrl?.period ?? null;
   const latestRate = data?.usdBrl?.latest ?? periodRate;
+  const bulkBudgetKind = sharedBudgetKind(selectedRows);
+  const aboCampaigns = level === 'campaign' && !query.isPlaceholderData && selectedRows.length > 1 &&
+    selectedRows.every((row) => row.budgetLevel === 'adset');
+  const budgetCurrencies = [...new Set(bulkBudgetKind ? selectedRows.map((row) => row.accountCurrency) : [])];
+  const bulkBudgetCurrency = budgetCurrencies.every((native) => budgetConversionFactor(native, currency, latestRate) !== null)
+    ? currency : budgetCurrencies.length === 1 ? budgetCurrencies[0] : null;
+  const bulkBudgetReady = !!bulkBudgetKind && !!bulkBudgetCurrency && !query.isPlaceholderData;
+  const budgetActionLabel = aboCampaigns ? 'Conjuntos' : 'Orçamento';
+  const onBudgetAction = () => {
+    if (aboCampaigns) {
+      setLevelSelection('campaign', selectedRows.map((row) => row.id));
+      setLevel('adset');
+    } else {
+      setBulkBudgetInput('');
+      setBulkAction('budget');
+    }
+  };
+  const bulkBudget = bulkAction === 'budget';
+  const budgetAmount = bulkBudget ? parseBudgetInput(bulkBudgetInput) : null;
+  const budgetAmounts = new Map(budgetCurrencies.map((native) => {
+    const factor = bulkBudgetCurrency ? budgetConversionFactor(native, bulkBudgetCurrency, latestRate) : null;
+    return [native, budgetAmount !== null && factor ? Math.round(budgetAmount / factor * 100) / 100 : null] as const;
+  }));
+  const validBudget = bulkBudgetReady && budgetAmount !== null &&
+    [...budgetAmounts.values()].every((value) => value !== null && value >= 1 && value <= 1_000_000);
+  const bulkVerb = bulkAction === 'budget' ? 'Alterar orçamento' : bulkAction === 'pause' ? 'Pausar' : 'Ativar';
+  const bulkNoun = levelInfo.label.toLowerCase();
+  const submitBulk = () => {
+    if (!bulkAction || level === 'account' || !selectedRows.length || bulk.isPending || single.isPending) return;
+    if (bulkBudget && !validBudget) return;
+    const action = bulkAction === 'budget' ? (bulkBudgetKind === 'daily' ? 'set_daily_budget' : 'set_lifetime_budget') : bulkAction;
+    bulk.mutate(selectedRows.map((row) => ({
+      objectId: row.id, level, action,
+      value: bulkBudget ? budgetAmounts.get(row.accountCurrency) ?? undefined : undefined,
+      changeContext: data ? campaignChangeContext(row, data) : undefined,
+    })));
+  };
   const money = (value: number | null | undefined) => {
     if (value === null || value === undefined) return null;
     if (currency === 'BRL') return value;
@@ -482,10 +548,14 @@ function CampaignsPanel({ id }: { id: string }) {
     return null;
   };
   const noAccounts = data && data.accounts.length === 0;
-  const pageKey = JSON.stringify([level, period, search, statusFilter, selection, prefs.sort]);
+  const parentSelection = LEVEL_KEYS.slice(0, LEVEL_KEYS.indexOf(level)).map((upper) => selection[upper]);
+  const pageKey = JSON.stringify([level, period, search, statusFilter, parentSelection, prefs.sort]);
   const statusWidth = colWidths.widthOf('status', STATUS_WIDTH);
   const nameLeft = CHECK_W + MENU_W + statusWidth;
   const page = paginate(rows, pageState.key === pageKey ? pageState.page : 1);
+  useEffect(() => {
+    if (tableScroll.current) tableScroll.current.scrollTop = 0;
+  }, [pageKey, page.page]);
   const asControl = (row: ObjectRow): ControlRow | null => (row.level === 'account' ? null : { ...row, level: row.level });
   const fmt: CardFormat = { currency, money, budget };
   const { card: cardColumns, extra: extraColumns } = cardColumnsFrom(COLUMN_BY_KEY, visibleColumns);
@@ -656,6 +726,11 @@ function CampaignsPanel({ id }: { id: string }) {
         {level !== 'account' && selectedRows.length > 0 && (
           <div className="ml-auto flex items-center gap-2">
             <span className="text-xs text-muted-foreground">{selectedRows.length} selecionado(s)</span>
+            {(bulkBudgetReady || aboCampaigns) && (
+              <Button size="sm" variant="outline" onClick={onBudgetAction}>
+                {aboCampaigns ? 'Selecionar conjuntos' : 'Alterar orçamento'}
+              </Button>
+            )}
             <Button size="sm" variant="outline" onClick={() => setBulkAction('activate')}>Ativar</Button>
             <Button size="sm" variant="outline" onClick={() => setBulkAction('pause')}>Pausar</Button>
           </div>
@@ -698,7 +773,7 @@ function CampaignsPanel({ id }: { id: string }) {
               key={row.id}
               row={row}
               level={level}
-              checked={selectedHere.includes(row.id)}
+              checked={selectedIds.has(row.id)}
               busy={pending.has(row.id)}
               nextLabel={nextLabelOf(row)}
               cardColumns={cardColumns}
@@ -722,8 +797,14 @@ function CampaignsPanel({ id }: { id: string }) {
       )}
 
       {data && !noAccounts && !phone && (
-        <div className="space-y-2">
-        <div className="max-w-full overflow-x-auto overscroll-x-contain rounded-xl border border-border">
+        <div className="flex min-h-0 min-w-0 flex-col gap-2">
+        <div
+          ref={tableScroll}
+          role="region"
+          aria-label={`Tabela de ${bulkNoun}`}
+          tabIndex={0}
+          className="min-h-0 max-w-full overflow-auto overscroll-contain rounded-xl border border-border"
+        >
           <table className={cn('w-max min-w-full text-sm', GRID_TABLE)}>
             <thead className="sticky top-0 z-10 bg-background">
               <tr className="border-b border-border text-left text-xs text-muted-foreground">
@@ -737,17 +818,29 @@ function CampaignsPanel({ id }: { id: string }) {
                   />
                 </th>
                 <th className={cn('px-2 py-3', STICKY_HEAD)} style={{ ...fixed(MENU_W), left: CHECK_W }}><span className="sr-only">Ações</span></th>
-                <th className={cn('relative px-4 py-3', STICKY_HEAD)} style={{ ...fixed(statusWidth), left: CHECK_W + MENU_W }}>
-                  {level === 'account' ? 'Situação' : 'Status'}
+                <th className={cn('relative px-4 py-3', STICKY_HEAD)} style={{ ...fixed(statusWidth), left: CHECK_W + MENU_W }}
+                  aria-sort={level !== 'account' ? sortAria('status') : undefined}>
+                  {level === 'account' ? 'Situação' : (
+                    <SortButton label="Status" active={prefs.sort.key === 'status'} dir={prefs.sort.dir} onClick={() => sortBy('status')}
+                      orderLabel={STATUS_SORT_OPTIONS.find((option) => option.value === prefs.sort.dir)?.label} />
+                  )}
                   <ColumnResizeHandle label="Largura da coluna Status" width={colWidths.widthOf('status', STATUS_WIDTH)} min={colWidths.min} max={colWidths.max}
                     fallback={STATUS_WIDTH} onPreview={(w) => colWidths.preview('status', w)} onCommit={(w) => colWidths.commit('status', w)} />
                 </th>
-                <th className={cn('relative border-r border-border px-4 py-3', STICKY_HEAD)} style={{ ...fixed(nameColumn.width), left: nameLeft }}>
+                <th className={cn('relative border-r border-border px-4 py-3', STICKY_HEAD)} style={{ ...fixed(nameColumn.width), left: nameLeft }} aria-sort={sortAria('name')}>
                   <SortButton label="Nome" active={prefs.sort.key === 'name'} dir={prefs.sort.dir} onClick={() => sortBy('name')} />
                   <ColumnResizeHandle label="Largura da coluna Nome" width={nameColumn.width} min={nameColumn.min} max={nameColumn.max}
                     fallback={nameColumn.fallback} onPreview={nameColumn.preview} onCommit={nameColumn.commit} />
                 </th>
-                {(level === 'account' || level === 'campaign' || level === 'adset') && (
+                {showLastChange && (
+                  <th scope="col" className="relative whitespace-nowrap px-4 py-3 text-left" style={fixed(lastChangeWidth)}
+                    title="Vendas e ROI do período aberto na hora da edição">
+                    Última mudança
+                    <ColumnResizeHandle label="Largura da coluna Última mudança" width={lastChangeWidth} min={colWidths.min} max={colWidths.max}
+                      fallback={LAST_CHANGE_WIDTH} onPreview={(w) => colWidths.preview('lastChange', w)} onCommit={(w) => colWidths.commit('lastChange', w)} />
+                  </th>
+                )}
+                {showBudget && (
                   <th className="relative px-4 py-3 text-right" style={fixed(colWidths.widthOf('budget', BUDGET_WIDTH))}>
                     {level === 'account' ? 'Gasto do ciclo' : 'Orçamento'}
                     <ColumnResizeHandle label="Largura da coluna de orçamento" width={colWidths.widthOf('budget', BUDGET_WIDTH)} min={colWidths.min} max={colWidths.max}
@@ -759,6 +852,7 @@ function CampaignsPanel({ id }: { id: string }) {
                     key={c.key}
                     className={cn('relative cursor-grab whitespace-nowrap px-4 py-3 text-right', dragColumn && dragColumn !== c.key && 'hover:bg-foreground/5', dragColumn === c.key && 'opacity-50')}
                     style={fixed(colWidths.widthOf(c.key, DEFAULT_WIDTH[c.kind] ?? 112))}
+                    aria-sort={sortAria(c.key)}
                     title={c.hint ? `${c.hint} · arraste para mudar a ordem` : 'Arraste para mudar a ordem'}
                     draggable
                     onDragStart={(e) => {
@@ -782,7 +876,8 @@ function CampaignsPanel({ id }: { id: string }) {
                 <td className={cn('px-2 py-3', STICKY, 'bg-secondary')} style={{ left: CHECK_W }} />
                 <td className={cn('px-4 py-3', STICKY, 'bg-secondary')} style={{ left: CHECK_W + MENU_W }} />
                 <td className={cn('border-r border-border px-4 py-3', STICKY, 'bg-secondary')} style={{ left: nameLeft }}>Total ({rows.length}){filtered && <span className="ml-1 text-xs font-normal text-muted-foreground">filtrado</span>}</td>
-                {(level === 'account' || level === 'campaign' || level === 'adset') && <td className="px-4 py-3" />}
+                {showLastChange && <td />}
+                {showBudget && <td />}
                 {visibleColumns.map((c) => (
                   <td key={c.key} className={cn('whitespace-nowrap px-4 py-3 text-right tabular-nums', c.key !== 'createdTime' && signClass(c.key, totals[c.key]))}>
                     {c.key === 'createdTime' ? '' : formatMetric(c.kind === 'money' ? money(totals[c.key] ?? null) : totals[c.key] ?? null, c.kind, currency)}
@@ -791,7 +886,7 @@ function CampaignsPanel({ id }: { id: string }) {
               </tr>
               {page.items.map((row) => {
                 const busy = pending.has(row.id);
-                const checked = selectedHere.includes(row.id);
+                const checked = selectedIds.has(row.id);
                 const control = asControl(row);
                 return (
                   <tr key={row.id} className={cn('border-b border-border/60', checked && 'bg-foreground/[0.03]')}>
@@ -857,7 +952,12 @@ function CampaignsPanel({ id }: { id: string }) {
                         {formatCurrency(budget(accountsById.get(accountKey(row.id))?.cycleSpend ?? null, row.accountCurrency), currency)}
                       </td>
                     )}
-                    {(level === 'campaign' || level === 'adset') && (
+                    {showLastChange && (
+                      <td className="px-4 py-2" style={fixed(lastChangeWidth)}>
+                        <CampaignLastChange change={row.lastChange} />
+                      </td>
+                    )}
+                    {showLastChange && (
                       <td className="overflow-hidden text-ellipsis whitespace-nowrap px-4 py-3 text-right tabular-nums" style={fixed(colWidths.widthOf('budget', BUDGET_WIDTH))}>
                         {row.budgetLevel === row.level && (row.dailyBudget != null || row.lifetimeBudget != null) ? (
                           <button
@@ -892,7 +992,7 @@ function CampaignsPanel({ id }: { id: string }) {
                 );
               })}
               {rows.length === 0 && (
-                <tr><td colSpan={5 + visibleColumns.length} className="p-6 text-center text-sm text-muted-foreground">Nada encontrado para este filtro e período.</td></tr>
+                <tr><td colSpan={4 + Number(showLastChange) + Number(showBudget) + visibleColumns.length} className="p-6 text-center text-sm text-muted-foreground">Nada encontrado para este filtro e período.</td></tr>
               )}
             </tbody>
           </table>
@@ -908,6 +1008,8 @@ function CampaignsPanel({ id }: { id: string }) {
           onActivate={() => setBulkAction('activate')}
           onPause={() => setBulkAction('pause')}
           onClear={() => setLevelSelection(level, [])}
+          onBudget={bulkBudgetReady || aboCampaigns ? onBudgetAction : undefined}
+          budgetLabel={budgetActionLabel}
         />
       )}
 
@@ -944,6 +1046,7 @@ function CampaignsPanel({ id }: { id: string }) {
             <select aria-label="Ordenar por" className={cn(selectClass, 'h-11 w-full')} value={prefs.sort.key}
               onChange={(e) => updatePrefs({ sort: { key: e.target.value as SortState['key'], dir: prefs.sort.dir } })}>
               <option value="name">Nome</option>
+              {level !== 'account' && <option value="status">Status</option>}
               {COLUMNS.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
             </select>
             <Segmented
@@ -951,7 +1054,10 @@ function CampaignsPanel({ id }: { id: string }) {
               label="Direção"
               value={prefs.sort.dir}
               onChange={(value) => updatePrefs({ sort: { key: prefs.sort.key, dir: value as 'asc' | 'desc' } })}
-              options={[{ value: 'desc', label: prefs.sort.key === 'name' ? 'Z → A' : 'Maior primeiro' }, { value: 'asc', label: prefs.sort.key === 'name' ? 'A → Z' : 'Menor primeiro' }]}
+              options={prefs.sort.key === 'status' ? STATUS_SORT_OPTIONS : [
+                { value: 'desc', label: prefs.sort.key === 'name' ? 'Z → A' : 'Maior primeiro' },
+                { value: 'asc', label: prefs.sort.key === 'name' ? 'A → Z' : 'Menor primeiro' },
+              ]}
             />
           </fieldset>
           <DialogFooter>
@@ -975,6 +1081,8 @@ function CampaignsPanel({ id }: { id: string }) {
         row={budgetRow}
         busy={single.isPending}
         onClose={() => setBudgetRow(null)}
+        viewCurrency={currency}
+        usdBrl={latestRate}
         onConfirm={(row, kind, value) => {
           single.mutate({ objectId: row.id, level: row.level, action: kind === 'daily' ? 'set_daily_budget' : 'set_lifetime_budget', value });
         }}
@@ -983,23 +1091,49 @@ function CampaignsPanel({ id }: { id: string }) {
       <Dialog open={bulkAction !== null} onOpenChange={(open) => { if (!open && !bulk.isPending) setBulkAction(null); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{bulkAction === 'pause' ? 'Pausar' : 'Ativar'} {selectedRows.length} {levelInfo.label.toLowerCase()}?</DialogTitle>
-            <DialogDescription>A alteração vai direto para a Meta, um item por vez.</DialogDescription>
+            <DialogTitle>{bulkBudget ? `Orçamento ${bulkBudgetKind === 'daily' ? 'diário' : 'total'} em lote` : `${bulkVerb} ${selectedRows.length} ${bulkNoun}?`}</DialogTitle>
+            <DialogDescription>
+              {bulkBudget
+                ? `Defina o novo valor por item para ${selectedRows.length} ${bulkNoun}.`
+                : 'As alterações serão enviadas à Meta em sequência.'}
+            </DialogDescription>
           </DialogHeader>
-          <ul className="max-h-48 space-y-1 overflow-y-auto text-sm">
-            {selectedRows.slice(0, 40).map((r) => <li key={r.id} className="truncate">{mask(r.level, r.name)}</li>)}
+          {bulkBudget && (
+            <div className="space-y-2">
+              <Label htmlFor="bulk-budget">Novo valor por item ({bulkBudgetCurrency ?? currency})</Label>
+              <Input id="bulk-budget" inputMode="decimal" autoComplete="off" value={bulkBudgetInput} disabled={bulk.isPending}
+                aria-describedby="bulk-budget-hint" onChange={(event) => setBulkBudgetInput(event.target.value)} />
+              <p id="bulk-budget-hint" className="text-xs text-muted-foreground">
+                {!bulkBudgetReady
+                  ? 'Selecione itens com orçamento do mesmo tipo e moedas compatíveis.'
+                  : budgetAmount !== null && !validBudget
+                    ? 'Informe um valor entre 1 e 1.000.000 na moeda de cada conta.'
+                    : validBudget && budgetCurrencies.some((native) => native !== bulkBudgetCurrency)
+                      ? `Valor por item enviado à Meta pela PTAX: ${budgetCurrencies.map((native) => formatCurrency(budgetAmounts.get(native) ?? null, native)).join(' · ')}.`
+                      : 'O valor informado será aplicado a cada item da seleção.'}
+              </p>
+            </div>
+          )}
+          <ul className="max-h-40 space-y-1 overflow-y-auto text-sm">
+            {selectedRows.map((row) => (
+              <li key={row.id} className="flex items-center justify-between gap-2">
+                <span className="truncate">{mask(row.level, row.name)}</span>
+                {bulkBudget && (
+                  <span className="shrink-0 tabular-nums text-muted-foreground">
+                    {formatCurrency(bulkBudgetKind === 'daily' ? row.dailyBudget : row.lifetimeBudget, row.accountCurrency)}
+                  </span>
+                )}
+              </li>
+            ))}
           </ul>
-          {selectedRows.length > 40 && <p className="text-xs text-muted-foreground">Só os primeiros 40 entram neste lote.</p>}
+          {bulk.isPending && <p role="status" className="text-sm text-muted-foreground">{bulkProgress} de {selectedRows.length} processados</p>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setBulkAction(null)} disabled={bulk.isPending}>Cancelar</Button>
             <Button
-              disabled={bulk.isPending}
-              onClick={() => {
-                if (!bulkAction || level === 'account') return;
-                bulk.mutate(selectedRows.slice(0, 40).map((r) => ({ objectId: r.id, level, action: bulkAction })));
-              }}
+              disabled={bulk.isPending || single.isPending || !selectedRows.length || (bulkBudget && !validBudget)}
+              onClick={submitBulk}
             >
-              {bulk.isPending ? 'Enviando...' : bulkAction === 'pause' ? 'Pausar' : 'Ativar'}
+              {bulk.isPending ? 'Enviando...' : bulkVerb}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1013,22 +1147,23 @@ function profitClass(value: number | null) {
   return value > 0 ? 'text-success' : 'text-destructive';
 }
 
-function SortButton({ label, active, dir, onClick, align }: {
+function SortButton({ label, active, dir, onClick, align, orderLabel }: {
   label: string;
   active: boolean;
   dir: 'asc' | 'desc';
   onClick: () => void;
   align?: 'right';
+  orderLabel?: string;
 }) {
   // Clique ordena decrescente; de novo, crescente. A seta mostra a ordem atual; nas outras colunas fica o ícone neutro.
   const Icon = !active ? ArrowUpDown : dir === 'asc' ? ArrowUp : ArrowDown;
+  const currentOrder = orderLabel ?? (dir === 'desc' ? 'Ordenado do maior para o menor' : 'Ordenado do menor para o maior');
   return (
     <button
       type="button"
       onClick={onClick}
-      title={active ? (dir === 'desc' ? 'Ordenado do maior para o menor · clique para inverter' : 'Ordenado do menor para o maior · clique para inverter') : 'Clique para ordenar'}
+      title={active ? `${currentOrder} · clique para inverter` : 'Clique para ordenar'}
       className={cn('group inline-flex items-center gap-1 hover:text-foreground', align === 'right' && 'flex-row-reverse', active && 'font-medium text-foreground')}
-      aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : undefined}
     >
       {label}
       <Icon className={cn('h-3.5 w-3.5 shrink-0', active ? 'text-primary' : 'opacity-40 group-hover:opacity-80')} aria-hidden="true" />

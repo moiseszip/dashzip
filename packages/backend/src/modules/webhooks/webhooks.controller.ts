@@ -18,6 +18,17 @@ import { DebugService } from '../debug/debug.service';
 import { validAbacatePaySignature } from './processors/abacatepay-signature';
 import { debugContext, DebugTrace } from '../debug/debug-context';
 
+/**
+ * Avisos do checkout transparente que a AbacatePay não manda e o app da oferta
+ * manda no mesmo endpoint, com a mesma assinatura e segredo: Pix gerado ou
+ * cartão em análise (pendente) e cobrança vencida ou recusada.
+ */
+const APP_TRANSPARENT_EVENTS = ['transparent.pending', 'transparent.failed'];
+const APP_TRANSPARENT_STATUS: Record<string, string[]> = {
+  'transparent.pending': ['PENDING'],
+  'transparent.failed': ['EXPIRED', 'REFUSED', 'CANCELLED'],
+};
+
 /** Platforms that process synchronously in the controller (not via WebhookQueueService). */
 const CONTROLLER_PROCESSORS: Record<string, true> = {
   'n8n-profiles': true,
@@ -148,26 +159,39 @@ export class WebhooksController {
           res.status(401).send({ error: 'Assinatura ou segredo inválido' });
           return;
         }
-        // A LP cria o externalId como <produto>-<monthly|annual>-<uuid>; o
-        // nome do produto e o plano saem dele (ex.: meu-app-monthly-… → "Meu App · Mensal").
-        const checkout = body?.data?.checkout;
-        const payment = body?.data?.payment;
-        const match = typeof checkout?.externalId === 'string'
-          ? /^([a-z0-9][a-z0-9-]*?)-(monthly|annual)-[0-9a-f-]+$/i.exec(checkout.externalId)
-          : null;
-        const plan = match?.[2]?.toLowerCase();
-        const product = match?.[1].split('-').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
-        if (body?.apiVersion !== 2 || body?.devMode !== false || body?.event !== 'subscription.completed' || !plan) {
+        if (body?.apiVersion !== 2 || body?.devMode !== false) {
           res.status(200).send({ ignored: true });
           return;
         }
-        const paidAmount = payment?.paidAmount ?? checkout.paidAmount;
-        if (checkout.status !== 'PAID' || !['PAID', 'APPROVED'].includes(payment?.status)
-          || !Number.isSafeInteger(paidAmount) || paidAmount < 0) {
-          res.status(400).send({ error: 'Pagamento da assinatura incompleto' });
-          return;
+        if (String(body.event).startsWith('transparent.')) {
+          const prepared = this.abacatePayTransparent(body, queryParams);
+          if (prepared.reply) {
+            res.status(prepared.reply.status).send(prepared.reply.body);
+            return;
+          }
+          body = prepared.body;
+        } else {
+          // A LP cria o externalId como <produto>-<monthly|annual>-<uuid>; o
+          // nome do produto e o plano saem dele (ex.: meu-app-monthly-… → "Meu App · Mensal").
+          const checkout = body?.data?.checkout;
+          const payment = body?.data?.payment;
+          const match = typeof checkout?.externalId === 'string'
+            ? /^([a-z0-9][a-z0-9-]*?)-(monthly|annual)-[0-9a-f-]+$/i.exec(checkout.externalId)
+            : null;
+          const plan = match?.[2]?.toLowerCase();
+          if (body.event !== 'subscription.completed' || !plan) {
+            res.status(200).send({ ignored: true });
+            return;
+          }
+          const paidAmount = payment?.paidAmount ?? checkout.paidAmount;
+          if (checkout.status !== 'PAID' || !['PAID', 'APPROVED'].includes(payment?.status)
+            || !Number.isSafeInteger(paidAmount) || paidAmount < 0) {
+            res.status(400).send({ error: 'Pagamento da assinatura incompleto' });
+            return;
+          }
+          const product = this.titleFromSlug(match![1]);
+          body = { ...body, productName: `${product} · ${plan === 'annual' ? 'Anual' : 'Mensal'}` };
         }
-        body = { ...body, productName: `${product} · ${plan === 'annual' ? 'Anual' : 'Mensal'}` };
       }
 
       // Reject webhooks without auth token, unless the platform's processor validates auth itself
@@ -219,6 +243,44 @@ export class WebhooksController {
       // (banco, parser) para quem chamasse a rota pública.
       res.status(500).send({ error: 'Internal server error' });
     }
+  }
+
+  private titleFromSlug(slug: string): string {
+    return slug.split('-').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
+  }
+
+  /**
+   * Checkout transparente (Pix/cartão avulso). O webhook da AbacatePay vale
+   * para a loja inteira: com ?oferta=<slug> na URL, só entra a cobrança que
+   * levou o mesmo valor em metadata.oferta. As demais são confirmadas e
+   * descartadas, para não cair venda de outra oferta neste painel.
+   */
+  private abacatePayTransparent(
+    body: any,
+    query: Record<string, string>,
+  ): { body?: any; reply?: { status: number; body: any } } {
+    if (!['transparent.completed', 'transparent.refunded', ...APP_TRANSPARENT_EVENTS].includes(body.event)) {
+      return { reply: { status: 200, body: { ignored: true } } };
+    }
+    const charge = body.data?.transparent;
+    const metadata = charge?.metadata ?? {};
+    // Se a plataforma anexar o segredo com um segundo "?", ele fica fora do filtro.
+    const wanted = typeof query.oferta === 'string' ? query.oferta.split('?')[0] : '';
+    if (wanted && metadata.oferta !== wanted) {
+      return { reply: { status: 200, body: { ignored: true, reason: 'outra oferta' } } };
+    }
+    const amount = charge?.paidAmount ?? charge?.amount;
+    const appNotice = APP_TRANSPARENT_EVENTS.includes(body.event);
+    const paid = body.event === 'transparent.refunded' || ['PAID', 'APPROVED'].includes(charge?.status);
+    const statusOk = appNotice ? APP_TRANSPARENT_STATUS[body.event].includes(charge?.status) : paid;
+    if (!statusOk || typeof charge?.id !== 'string' || !Number.isSafeInteger(amount) || amount < 0) {
+      return { reply: { status: 400, body: { error: 'Pagamento do checkout transparente incompleto' } } };
+    }
+    const slug = typeof metadata.oferta === 'string' ? metadata.oferta : '';
+    const productName = typeof metadata.produto === 'string' && metadata.produto
+      ? metadata.produto
+      : slug ? this.titleFromSlug(slug) : 'AbacatePay';
+    return { body: { ...body, productName } };
   }
 
   private abacatePaySecret(

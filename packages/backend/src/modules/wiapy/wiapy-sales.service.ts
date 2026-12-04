@@ -45,6 +45,12 @@ export interface LiveMergeResult<T> {
   warnings: string[];
 }
 
+function filterStatuses<T extends { status: string | null }>(rows: T[], statuses?: string[]): T[] {
+  if (!statuses) return rows;
+  const keep = new Set(statuses);
+  return rows.filter((row) => keep.has(row.status ?? ''));
+}
+
 /** Executa `tasks` com no máximo `limit` ao mesmo tempo. */
 export async function pool<T>(items: T[], limit: number, task: (item: T) => Promise<void>): Promise<void> {
   let next = 0;
@@ -87,9 +93,9 @@ export class WiapySalesService {
     try {
       period = await this.period(workspaceId, since, until, timeZone);
     } catch (error) {
-      if (error instanceof WiapyDisconnectedError) return { rows: stored, source: 'webhook', warnings };
+      if (error instanceof WiapyDisconnectedError) return { rows: filterStatuses(stored, options.statuses), source: 'webhook', warnings };
       this.logger.warn(`Wiapy indisponível para o painel ${workspaceId}: ${(error as Error)?.message ?? error}`);
-      return { rows: stored, source: 'webhook', warnings: [WIAPY_UNAVAILABLE] };
+      return { rows: filterStatuses(stored, options.statuses), source: 'webhook', warnings: [WIAPY_UNAVAILABLE] };
     }
     if (period.truncated) warnings.push('Período com vendas demais na Wiapy: parte delas ficou de fora. Escolha um intervalo menor.');
 
@@ -105,11 +111,7 @@ export class WiapySalesService {
       }
     }
     const live = period.sales.map((sale) => toSaleRow(sale, checkoutId, origins.get(sale.id)));
-    let rows = mergeSales(stored, live);
-    if (options.statuses) {
-      const keep = new Set(options.statuses);
-      rows = rows.filter((row) => keep.has(row.status ?? ''));
-    }
+    const rows = filterStatuses(mergeSales(stored, live), options.statuses);
     return { rows, source: 'wiapy', warnings };
   }
 
@@ -149,13 +151,20 @@ export class WiapySalesService {
     const first = parseListPage(await this.connections.callTool(workspaceId, 'my_sales_list', args(1)));
     const pages = Math.min(first.pages, MAX_PAGES);
     const byId = new Map<string, WiapyListSale>();
+    const seen = new Set<string>();
     const add = (list: WiapyListSale[]) => {
-      for (const sale of list) if (inPeriod(sale, since, until, timeZone)) byId.set(sale.id, sale);
+      for (const sale of list) {
+        if (seen.has(sale.id)) throw new Error('A paginação da Wiapy repetiu um pedido.');
+        seen.add(sale.id);
+        if (inPeriod(sale, since, until, timeZone)) byId.set(sale.id, sale);
+      }
     };
     add(first.sales);
     const rest = Array.from({ length: Math.max(0, pages - 1) }, (_, i) => i + 2);
     await pool(rest, PAGE_CONCURRENCY, async (page) => {
-      add(parseListPage(await this.connections.callTool(workspaceId, 'my_sales_list', args(page))).sales);
+      const next = parseListPage(await this.connections.callTool(workspaceId, 'my_sales_list', args(page)));
+      if (!next.sales.length) throw new Error('A Wiapy retornou uma página vazia antes de completar a consulta.');
+      add(next.sales);
     });
     return { sales: [...byId.values()], truncated: first.pages > MAX_PAGES };
   }

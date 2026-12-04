@@ -68,6 +68,23 @@ describe('WiapySalesService.merge', () => {
     expect(result.warnings).toEqual([]);
   });
 
+  it('preserva a atribuição do webhook pendente quando a Wiapy confirma o pagamento', async () => {
+    const { service } = setup([[item(1)]]);
+    const stored = [{ id: 'row', external_id: item(1).id, status: 'pending', utm_campaign: 'Oferta|123456' }];
+    const result = await service.merge(WS, '2026-11-17', '2026-11-23', 'America/Sao_Paulo', stored, { statuses: ['approved'] });
+    expect(result.rows).toEqual([expect.objectContaining({ id: 'row', status: 'approved', utm_campaign: 'Oferta|123456' })]);
+  });
+
+  it('avisa sobre uma página repetida e preserva o filtro de status no fallback', async () => {
+    const { service } = setup([[item(1)], [item(1)]]);
+    const stored = [
+      { id: 'a', external_id: 'paid', status: 'approved' },
+      { id: 'b', external_id: 'pix', status: 'pending' },
+    ];
+    const result = await service.merge(WS, '2026-11-17', '2026-11-23', 'America/Sao_Paulo', stored, { statuses: ['approved'] });
+    expect(result).toEqual({ source: 'webhook', rows: [stored[0]], warnings: [WIAPY_UNAVAILABLE] });
+  });
+
   it('guarda o período em memória: curto se inclui hoje, longo se já fechou', async () => {
     const { service, connections, cache } = setup([[item(1)]]);
     const set = jest.spyOn(cache, 'set');

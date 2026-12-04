@@ -1,7 +1,7 @@
 # Resumo personalizável
 
 > **Modulo:** `packages/backend/src/modules/summary` | **Pagina:** tela Resultado
-> **Ultima atualizacao:** 2026-11-23
+> **Ultima atualizacao:** 2026-11-27
 > **Status:** Revisao
 
 ---
@@ -23,6 +23,20 @@ A tela inicial de números da operação. O usuário monta a tela numa grade: ar
    - Salvar, Cancelar, Exportar (JSON v2), Importar (v1 ou v2) e Restaurar padrão.
    - Celular (até 640 px): os cards empilham em largura total, na ordem de leitura (linha, depois coluna). No modo Personalizar o celular usa o menu do card (sem arrastar).
 4. Só o dono do painel acessa.
+
+No layout padrão, **Vendas por canal** e **Vendas por meio de origem** mostram pedidos aprovados e faturamento bruto. Em um layout salvo, os dois cards estão em **Personalizar → Adicionar card → Vendas**.
+
+### Visão geral em Todos painéis
+
+A primeira opção do seletor reúne os painéis da conta autenticada. O menu da visão geral oferece **Resultado** e **Vendas**. A seleção é lembrada por usuário no navegador. Se a tela atual pertence a um painel individual, trocar para **Todos painéis** abre Resultado.
+
+- **Resultado** abre em Hoje e usa o editor de layout existente. A visão geral guarda seu layout por usuário no servidor e usa as configurações financeiras de cada painel para calcular os valores. Os indicadores percentuais e as taxas usam os totais consolidados.
+- **Vendas** abre em Hoje e mostra o painel de origem de cada pedido. Os indicadores cobrem o período e o filtro de painel. Busca, status e paginação afetam a lista. O detalhe abre a jornada e o Purchase do painel de origem.
+- Em **Configurações → Painéis**, use o botão de emoji na linha **Todos painéis**. A escolha é salva por usuário e aparece no seletor de painéis.
+- O calendário usa o fuso de São Paulo. O gasto diário da Meta segue o fuso informado por cada conta de anúncios. Se o corte de data divergir, a tela sinaliza a diferença e deixa o gasto por hora indisponível.
+- A API usa `/summary/all`, `/preferences/all/summary-layout` e `/sales/all`. O servidor seleciona os painéis do usuário autenticado. As preferências usam a tabela `overview_preferences`, com acesso pelo backend.
+
+---
 
 ## 3. Regras de Negocio
 
@@ -49,6 +63,12 @@ A tela inicial de números da operação. O usuário monta a tela numa grade: ar
 | RN-18 | Cor de ganho/perda | Lucro e Margem (pelo sinal), ROI e ROAS (contra 1) | Verde (`text-success`) acima, vermelho (`text-destructive`) abaixo, cor normal no empate ou sem dado. Vale também para a série Lucro dos gráficos. A seta da comparação com o período anterior segue a regra de melhor/pior, separada. ROI aparece sem o "x"; ROAS mantém |
 | RN-19 | Ajuda dos cards | Ícone de informação ao lado do nome | Ao passar o mouse, tocar ou acionar pelo teclado, mostra o significado e a fórmula ou a origem do dado. |
 | RN-20 | Dia da semana e hora | `byDayOfWeek`, `byHour` | Pedidos aprovados e faturamento pelo dia da semana (sempre os 7, de domingo a sábado) e pela hora (sempre as 24) no fuso do painel; sem venda = zero. No gráfico, o dia aparece abreviado (Dom…Sáb) e a dica abre ao passar o mouse ou ao tocar na coluna |
+
+### Origem das vendas
+
+- **Canal** identifica a plataforma, por exemplo Facebook, Instagram, Google ou App. Usa primeiro os sinais da sessão da venda e depois as UTMs gravadas no pedido.
+- **Meio de origem** reconhece etiquetas como `linknabio`, `cpc`, `dm`, `googlesearch`, `app-interno` e `app`. Também reconhece anúncios pelos sinais de clique do Google e do padrão de UTMs pagas, que pode carregar o conjunto em `utm_medium`. Um posicionamento Meta conhecido em `utm_term` ajuda a identificar a plataforma. Tags de sessão `stl_…` ficam fora da classificação.
+- Para marcar, por exemplo, o link da bio do Instagram, use `utm_source=instagram&utm_medium=linknabio`. Para um link interno do app, use `utm_source=app&utm_medium=app-interno`; o par legado com só `utm_medium=app` (ex.: loja interna que envia `utm_source=organico`) também classifica como canal **App** e meio **App interno**. Anúncios com o legado `utm_source=FB` sem posicionamento nem referência de Facebook ou Instagram aparecem como **Meta (sem plataforma)** quando há sinal de anúncio. Os demais casos sem evidência aparecem como **Canal não identificado** ou **Meio não identificado**. Cada pedido conta uma vez em cada card.
 
 ## 4. Modelo de Dados
 
@@ -115,6 +135,8 @@ interface SeriesPoint { label: string; [metric: string]: string | number | null 
 | `byHour` | 24 pontos: `sales`, `revenue` |
 | `byCountry` | `label` = nome em português, `code` = ISO-2, `iso3`, `numeric` (ISO 3166 numérico, o id do mapa): `sales`, `revenue`, `share` (fração das vendas). O ponto com `code` vazio é "Sem país" e vem por último |
 | `byState` | `label` = nome do estado, `code` = UF: `sales`, `revenue`, `share` (fração das vendas brasileiras). `code` vazio = "Sem estado" |
+| `bySalesChannel` | canal de origem: `sales`, `revenue` |
+| `bySalesMedium` | meio de origem: `sales`, `revenue` |
 | `byUtmSource` | origem: `sales`, `revenue` |
 | `byUtmTerm` | posicionamento: `sales`, `revenue` |
 

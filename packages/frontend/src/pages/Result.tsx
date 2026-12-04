@@ -49,12 +49,13 @@ import {
 import {
   appendItem, cleanLayout, compactItems, defaultSize, moveToSection, newSectionKey, normalizeLayout, nudgeItem, resizeItem,
 } from '@/lib/summaryLayout';
-import { EMPTY_SUMMARY_FILTERS, summaryLayoutQuery, summaryQuery } from '@/lib/pageQueries';
+import { ALL_PANELS, ALL_PANELS_LABEL, EMPTY_SUMMARY_FILTERS, summaryLayoutQuery, summaryQuery } from '@/lib/pageQueries';
 
 const shortDate = (iso: string) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : iso);
 
 export default function Result() {
-  const { activeWorkspace } = useWorkspaceContext();
+  const { activeWorkspace, isOverview, loading } = useWorkspaceContext();
+  const scopeId = isOverview ? ALL_PANELS : activeWorkspace?.id;
   const [headerActions, setHeaderActions] = useState<HTMLDivElement | null>(null);
   return (
     <DashboardLayout wide>
@@ -62,12 +63,16 @@ export default function Result() {
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-xl font-semibold">Resultado</h1>
-            {activeWorkspace && <p className="mt-1 truncate text-sm text-muted-foreground"><Masked kind="workspace" value={activeWorkspace.name} /></p>}
+            {scopeId && (
+              <p className="mt-1 truncate text-sm text-muted-foreground">
+                {isOverview ? ALL_PANELS_LABEL : <Masked kind="workspace" value={activeWorkspace?.name} />}
+              </p>
+            )}
           </div>
           {/* Celular: o Atualizar do painel vem para cá, na linha do título. */}
           <div ref={setHeaderActions} className="shrink-0 empty:hidden" />
         </div>
-        {activeWorkspace ? <SummaryPanel key={activeWorkspace.id} id={activeWorkspace.id} headerActions={headerActions} /> : <NoWorkspace />}
+        {scopeId ? <SummaryPanel key={scopeId} id={scopeId} headerActions={headerActions} /> : loading ? <RouteFallback /> : <NoWorkspace />}
       </div>
     </DashboardLayout>
   );
@@ -76,7 +81,7 @@ export default function Result() {
 function SummaryPanel({ id, headerActions }: { id: string; headerActions: HTMLDivElement | null }) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const { mask, scrub } = useMask();
+  const { enabled: streaming, mask, scrub } = useMask();
   const mobile = useIsMobile();
   const [date, setDate] = useState<ResultDateSelection>(() => ({ range: resultPresetRange('today'), preset: 'today', compare: false }));
   const [filters, setFilters] = useState<SummaryFilters>(EMPTY_SUMMARY_FILTERS);
@@ -107,6 +112,9 @@ function SummaryPanel({ id, headerActions }: { id: string; headerActions: HTMLDi
   const reset = useMutation({ mutationFn: () => summaryApi.resetLayout(id), onSuccess: onLayoutSaved('Layout padrão restaurado'), onError: fail });
 
   const response = data.data;
+  const warnings = id === ALL_PANELS && streaming && response?.warnings.length
+    ? ['Alguns dados estão incompletos. Os detalhes dos avisos ficam ocultos no modo streaming.']
+    : response?.warnings ?? [];
   const chartKeys = useMemo(() => new Set((response?.catalog.charts ?? []).map((c) => c.key)), [response]);
   const isChart = (key: string) => chartKeys.has(key);
   const savedLayout = layoutQuery.data?.layout;
@@ -262,7 +270,7 @@ function SummaryPanel({ id, headerActions }: { id: string; headerActions: HTMLDi
       {response && (filters.products.length > 0 || filters.platforms.length > 0) && (
         <p className="text-xs text-muted-foreground">Filtro de produto ou checkout não filtra o gasto</p>
       )}
-      {response?.warnings.map((w) => <p key={w} className="rounded-lg border border-border bg-foreground/5 px-3 py-2 text-sm">{scrub(w)}</p>)}
+      {warnings.map((w) => <p key={w} className="rounded-lg border border-border bg-foreground/5 px-3 py-2 text-sm">{scrub(w)}</p>)}
       {(data.isPending || layoutQuery.isPending) && <RouteFallback label="Carregando o resultado" />}
       {data.isError && <p role="alert" className="text-sm text-destructive">{scrub(data.error.message)}</p>}
       {layoutQuery.isError && <p role="alert" className="text-sm text-destructive">{layoutQuery.error.message}</p>}
@@ -518,6 +526,13 @@ function ChartCard({ chartKey, label, hint, points: rawPoints }: { chartKey: Cha
       break;
     case 'approvalRate':
       body = <ApprovalCard points={points} />;
+      break;
+    case 'bySalesChannel':
+    case 'bySalesMedium':
+      body = (
+        <BarList points={points} valueKey="sales" unit="int" limit={points.length}
+          detail={(p) => formatUnit(typeof p.revenue === 'number' ? p.revenue : null, 'BRL')} />
+      );
       break;
     case 'byPaymentMethod':
       body = (

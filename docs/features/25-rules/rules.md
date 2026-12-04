@@ -129,7 +129,7 @@ Tela na branch da sessão das telas.
 
 ## 7. Pontos de Integracao
 
-- `CampaignsService.objects`: números da avaliação (cache de 5 min por conta, nível e período).
+- `CampaignsService.objects`: números da avaliação (cache de 5 min por conta, nível e período). O caminho leve usa uma consulta de Insights no nível avaliado. Em USD, ela vem por dia para converter cada gasto pela PTAX correta; nessa rota, regras que usam alcance ou frequência mantêm a leitura completa para preservar os agregados nativos.
 - `CampaignActionsService.run`: escrita, com erro por item e parada em `RATE_LIMITED`.
 - Cada ação limpa o cache de Campanhas da conta, então a próxima avaliação vê o estado novo.
 

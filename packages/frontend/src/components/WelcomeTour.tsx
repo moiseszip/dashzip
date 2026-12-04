@@ -44,8 +44,20 @@ export const TOUR_STEPS: TourStep[] = [
   {
     icon: FlaskConical,
     title: 'Acompanhamento de testes',
-    body: 'Agrupa as campanhas por oferta e mostra quais criativos e testes estão vendendo.',
+    body: 'Dentro de Campanhas: agrupa as campanhas por oferta e mostra quais criativos e testes estão vendendo.',
     to: '/tests',
+  },
+  {
+    icon: Radar,
+    title: 'Tracking',
+    body: 'Ao vivo mostra quem está na página agora. Jornada do cliente mostra os anúncios que levaram à compra, além do último clique. Hotjar mostra rolagem e cliques. Preview e debug mostra cada evento, e Integrações liga checkout, pixel e API de Conversões.',
+    to: '/integrations',
+  },
+  {
+    icon: Flame,
+    title: 'Hotjar',
+    body: 'Rolagem, cliques, mapa de calor, quiz e tempo até a compra em cada página de venda.',
+    to: '/hotjar',
   },
   {
     icon: DollarSign,
@@ -58,18 +70,6 @@ export const TOUR_STEPS: TourStep[] = [
     title: 'Custos',
     body: 'Impostos, taxas do checkout, custo de produto e despesas. É daqui que sai o lucro real.',
     to: '/costs',
-  },
-  {
-    icon: Flame,
-    title: 'Hotjar',
-    body: 'Rolagem, cliques, mapa de calor, quiz e tempo até a compra em cada página de venda.',
-    to: '/hotjar',
-  },
-  {
-    icon: Radar,
-    title: 'Tracking',
-    body: 'Integrações liga checkout, pixel e API de Conversões. Preview e debug mostra cada evento no navegador e no servidor. Ao vivo mostra quem está na página agora.',
-    to: '/integrations',
   },
   {
     icon: Bell,

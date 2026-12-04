@@ -16,6 +16,7 @@ export const pageImports = {
   hotjar: () => import('@/pages/Hotjar'),
   rules: () => import('@/pages/Rules'),
   sales: () => import('@/pages/Sales'),
+  journey: () => import('@/pages/Journey'),
   integrations: () => import('@/pages/Integrations'),
   settings: () => import('@/pages/Settings'),
   terms: () => import('@/pages/Terms'),
@@ -33,6 +34,7 @@ const BY_PATH: Record<string, PageName> = {
   '/tests': 'tests',
   '/hotjar': 'hotjar',
   '/sales': 'sales',
+  '/journey': 'journey',
   '/costs': 'costs',
   '/live': 'live',
   '/preview': 'preview',
@@ -41,8 +43,13 @@ const BY_PATH: Record<string, PageName> = {
   '/settings': 'settings',
 };
 
-/** Telas da barra inferior: os dados entram no cache logo depois do primeiro carregamento. */
-export const MAIN_DATA_PATHS = ['/finance', '/campaigns/meta'];
+/**
+ * Dados buscados com o navegador ocioso. Só o Resultado: Campanhas consulta a
+ * Meta conta por conta, e buscar sem o clique gastava a cota da conta de
+ * anúncios à toa (a Meta limita as chamadas). Campanhas carrega no clique ou
+ * quando o dedo/mouse chega no link.
+ */
+export const MAIN_DATA_PATHS = ['/finance'];
 
 const requested = new Set<PageName>();
 

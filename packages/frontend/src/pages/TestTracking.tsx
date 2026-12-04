@@ -2,10 +2,11 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import * as Popover from '@radix-ui/react-popover';
-import { ArrowDown, ArrowUp, History, Layers, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, History, Image as ImageIcon, Layers, LayoutList, SlidersHorizontal, X } from 'lucide-react';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { NoWorkspace } from '@/components/NoWorkspace';
 import { BudgetDialog } from '@/components/campaigns/BudgetDialog';
+import { ChildrenStatusDialog, type ChildrenStatusTarget } from '@/components/campaigns/ChildrenStatusDialog';
 import {
   CampaignActionsMenu, CampaignStatusIcon, StatusConfirmDialog, budgetText, type ControlRow,
 } from '@/components/campaigns/CampaignRowControls';
@@ -14,14 +15,14 @@ import { ColumnResizeHandle } from '@/components/table/ColumnResizeHandle';
 import { TablePagination } from '@/components/table/TablePagination';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import { DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { useWorkspaceContext } from '@/contexts/WorkspaceContext';
 import { useMask } from '@/contexts/StreamingModeContext';
 import { Masked, StreamingHidden } from '@/components/Masked';
 import { useColumnWidth } from '@/hooks/useColumnWidth';
 import { useToast } from '@/hooks/use-toast';
-import { actionErrorMessage, campaignsApi, formatCurrency, type ActionItem, type RowPatch } from '@/lib/campaigns';
+import { actionErrorMessage, campaignChangeContext, campaignsApi, formatCurrency, type ActionItem } from '@/lib/campaigns';
 import { displayDate, formatBRL, newId } from '@/lib/costs';
 import { presetSelection, type ResultDateSelection } from '@/lib/resultDates';
 import { formatUnit, summaryApi } from '@/lib/summary';
@@ -35,7 +36,14 @@ import { cn } from '@/lib/utils';
 
 import { GRID_TABLE } from '@/components/table/gridTable';
 import { getActiveTimezone } from '@/lib/timezone';
-import { testChangesQuery, testMatrixQuery } from '@/lib/pageQueries';
+import { applyCampaignChanges, testChangesQuery, testMatrixQuery } from '@/lib/pageQueries';
+/** Ações em massa do ⋮: status de todos os conjuntos ou anúncios da campanha. */
+const CHILD_ACTIONS = [
+  { level: 'adset', action: 'activate', label: 'Ativar todos os conjuntos', Icon: LayoutList },
+  { level: 'adset', action: 'pause', label: 'Pausar todos os conjuntos', Icon: LayoutList },
+  { level: 'ad', action: 'activate', label: 'Ativar todos os anúncios', Icon: ImageIcon },
+  { level: 'ad', action: 'pause', label: 'Pausar todos os anúncios', Icon: ImageIcon },
+] as const;
 const selectClass = 'h-9 rounded-md border border-input bg-background px-2 text-sm';
 /** Data e hora no fuso do painel ativo. */
 const dateFormatter = { format: (date: Date) => new Intl.DateTimeFormat('pt-BR', { timeZone: getActiveTimezone(), dateStyle: 'short', timeStyle: 'short' }).format(date) };
@@ -47,8 +55,6 @@ const STATUS_W = 44;
 /** Colunas travadas depois da Campanha: Lucro e ROI. */
 const PROFIT_W = 120;
 const ROI_W = 80;
-
-type MatrixData = Awaited<ReturnType<typeof testsApi.matrix>>;
 
 function controlRow(row: TestRow): ControlRow {
   return { ...row, level: 'campaign' };
@@ -156,10 +162,10 @@ export default function TestTracking() {
 
 function TestPanel({ id }: { id: string }) {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   // Modo streaming: nomes de campanha, conta e oferta viram apelido (inclusive em filtros, diálogos e toasts).
   const { mask, scrub } = useMask();
   const offerName = (name: string | undefined) => (name && GENERIC_OFFERS.has(name) ? name : mask('offer', name));
-  const client = useQueryClient();
   const [date, setDate] = useState<ResultDateSelection>(() => presetSelection('last7'));
   const [grain, setGrain] = useState<'day' | 'week' | 'month'>('day');
   const [filters, setFiltersState] = useState<TestFilters>(() => readFilters(id));
@@ -168,6 +174,7 @@ function TestPanel({ id }: { id: string }) {
   const [budget, setBudget] = useState<ControlRow | null>(null);
   const [statusTarget, setStatusTarget] = useState<{ row: ControlRow; action: 'pause' | 'activate' } | null>(null);
   const [history, setHistory] = useState<TestRow | null>(null);
+  const [childrenTarget, setChildrenTarget] = useState<ChildrenStatusTarget | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const column = useColumnWidth('tests:campaign', 280);
 
@@ -179,16 +186,15 @@ function TestPanel({ id }: { id: string }) {
 
   const period = date.range;
   const matrixOptions = testMatrixQuery(id, period);
-  const matrixKey = matrixOptions.queryKey;
-  // Trocar o período mantém a matriz na tela enquanto chega a nova.
-  const matrix = useQuery({ ...matrixOptions, placeholderData: (previous) => previous });
+  const matrix = useQuery(matrixOptions);
   const changes = useQuery(testChangesQuery(id));
   const data = matrix.data;
+  const matrixIncomplete = !!data?.warnings.length || matrix.isError;
   const singleOffer = filters.offers.length === 1 ? data?.offers.find((item) => item.id === filters.offers[0]) : undefined;
   const products = singleOffer?.products ?? [];
   const health = useQuery({
     queryKey: ['test-checkout-health', id, period, products],
-    queryFn: () => summaryApi.get(id, period, { accountIds: [], platforms: [], products }, false),
+    queryFn: () => summaryApi.checkoutHealth(id, period, products),
     enabled: products.length > 0,
   });
 
@@ -223,25 +229,24 @@ function TestPanel({ id }: { id: string }) {
 
   const action = useMutation({
     mutationFn: async ({ item }: { item: ActionItem; label: string }) => {
-      const response = await campaignsApi.actions(id, [item]);
+      const before = allItems.find(({ row }) => row.id === item.objectId);
+      const response = await campaignsApi.actions(id, [{
+        ...item,
+        changeContext: before && data ? campaignChangeContext({
+          ...before.row, sales: before.total.sales, roi: metricOf(before.total, 'roi'),
+        }, data) : undefined,
+      }]);
       const result = response.results[0];
       if (!result?.ok) throw new Error(actionErrorMessage(result?.code, result?.message));
-      return result.row;
+      return result;
     },
     onMutate: ({ item }) => setPendingId(item.objectId),
     onSettled: () => setPendingId(null),
-    onSuccess: (patch: RowPatch | undefined, { item, label }) => {
-      if (patch) {
-        client.setQueryData<MatrixData>(matrixKey, (current) => current && ({
-          ...current, rows: current.rows.map((row) => (row.id === item.objectId ? { ...row, ...patch } : row)),
-        }));
-      }
+    onSuccess: async (result, { item, label }) => {
+      if (result.row) await applyCampaignChanges(id, new Map([[item.objectId, result.row]]));
       setBudget(null);
       setStatusTarget(null);
-      void client.invalidateQueries({ queryKey: ['test-matrix', id] });
-      void client.invalidateQueries({ queryKey: ['test-changes', id] });
-      void client.invalidateQueries({ queryKey: ['campaigns', id] });
-      toast({ title: label });
+      toast({ title: label, description: result.lastChangeError ? 'O registro da última mudança não foi salvo.' : undefined });
     },
     onError: (error: Error & { body?: { code?: string } }) =>
       toast({ title: 'Alteração não concluída', description: actionErrorMessage(error.body?.code, error.message), variant: 'destructive' }),
@@ -287,6 +292,11 @@ function TestPanel({ id }: { id: string }) {
           onClick={() => setFilters({ groupByOffer: !filters.groupByOffer })}>
           <Layers className="mr-1.5 h-4 w-4" aria-hidden="true" />Agrupar por oferta
         </Button>
+        <Button type="button" variant="outline" size="sm" className="h-9"
+          disabled={matrix.isFetching || health.isFetching}
+          onClick={() => { void matrix.refetch(); if (products.length) void health.refetch(); }}>
+          Atualizar
+        </Button>
         <Button variant="outline" size="sm" className="h-9" disabled={!data} onClick={() => setOffersOpen(true)}>Editar ofertas</Button>
       </div>
 
@@ -296,16 +306,17 @@ function TestPanel({ id }: { id: string }) {
       {[...new Set([...(data?.warnings ?? []), ...(changes.data?.warnings ?? [])])].map((warning) =>
         <p key={warning} className="text-sm text-muted-foreground">{scrub(warning)}</p>,
       )}
-      {data && <p className="text-xs text-muted-foreground">
+      {matrixIncomplete && data && <p role="status" className="text-sm text-muted-foreground">Os números das campanhas ficaram indisponíveis para este período. Consulte os avisos e atualize.</p>}
+      {data && !matrixIncomplete && <p className="text-xs text-muted-foreground">
         {displayDate(data.since)} a {displayDate(data.until)} · {filtered.length} de {allItems.length} campanhas
         {offerGroups && ` em ${offerGroups.length} ${offerGroups.length === 1 ? 'oferta' : 'ofertas'}`}
         {data.untrackedSales.count > 0 && ` · ${data.untrackedSales.count} vendas sem atribuição`}.
         O lucro considera as vendas recebidas desde a integração de cada checkout.
       </p>}
       {data?.accounts.length === 0 && <Button asChild variant="outline"><Link to="/integrations">Vincular contas em Integrações</Link></Button>}
-      {data && data.accounts.length > 0 && filtered.length === 0 && <p className="text-sm text-muted-foreground">Nenhuma campanha no período com esses filtros.</p>}
+      {data && !matrixIncomplete && data.accounts.length > 0 && filtered.length === 0 && <p className="text-sm text-muted-foreground">Nenhuma campanha no período com esses filtros.</p>}
 
-      {filtered.length > 0 && <div className="space-y-2">
+      {!matrixIncomplete && filtered.length > 0 && <div className="space-y-2">
         <div className="max-h-[70vh] max-w-full overflow-auto overscroll-x-contain rounded-xl border border-border">
           <table className={cn('w-max min-w-full border-separate border-spacing-0 text-sm', GRID_TABLE)}>
             <thead>
@@ -381,9 +392,18 @@ function TestPanel({ id }: { id: string }) {
                         busy={busy}
                         onStatus={(target, kind) => setStatusTarget({ row: target, action: kind })}
                         onBudget={setBudget}
-                        extra={(changes.data?.changes[row.id]?.length ?? 0) > 0 && (
-                          <DropdownMenuItem onSelect={() => setHistory(row)}><History className="mr-2 h-4 w-4" aria-hidden="true" />Últimas mudanças</DropdownMenuItem>
-                        )}
+                        extra={<>
+                          {(changes.data?.changes[row.id]?.length ?? 0) > 0 && (
+                            <DropdownMenuItem onSelect={() => setHistory(row)}><History className="mr-2 h-4 w-4" aria-hidden="true" />Últimas mudanças</DropdownMenuItem>
+                          )}
+                          <DropdownMenuSeparator />
+                          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Em massa nesta campanha</DropdownMenuLabel>
+                          {CHILD_ACTIONS.map(({ level, action: kind, label, Icon }) => (
+                            <DropdownMenuItem key={`${level}-${kind}`} onSelect={() => setChildrenTarget({ campaign: { id: row.id, name: row.name }, level, action: kind })}>
+                              <Icon className="mr-2 h-4 w-4" aria-hidden="true" />{label}
+                            </DropdownMenuItem>
+                          ))}
+                        </>}
                       />
                     </td>
                     <td className={cn('border-b border-border px-1 py-3 text-center', stickyCell)} style={{ left: MENU_W, width: STATUS_W, maxWidth: STATUS_W }}>
@@ -422,10 +442,16 @@ function TestPanel({ id }: { id: string }) {
         {health.isPending && <p role="status" className="text-sm text-muted-foreground">Consultando vendas…</p>}
         {health.isError && <p role="alert" className="text-sm text-destructive">{scrub(health.error.message)}</p>}
         {health.data && <>
-          <dl className="flex flex-wrap gap-5">{health.data.cards.filter((card) => ['pixConversion', 'refundRate', 'chargebackRate', 'avgTicket', 'pendingSales'].includes(card.key))
-            .map((card) => <div key={card.key}><dt className="text-xs text-muted-foreground">{card.label}</dt><dd>{formatUnit(card.value, card.unit)}</dd></div>)}</dl>
-          <ul className="space-y-1 text-xs text-muted-foreground">{health.data.charts.byPaymentMethod?.map((method) =>
-            <li key={method.label}>{method.label} · {formatUnit(Number(method.approved ?? 0), 'int')} aprovadas · {formatUnit(Number(method.pending ?? 0), 'int')} pendentes</li>)}</ul>
+          {health.data.salesSource === 'webhook' && <p className="text-xs text-muted-foreground">Fonte: vendas recebidas por webhook.</p>}
+          {[...new Set(health.data.warnings)].map((warning) =>
+            <p key={warning} role="status" className="text-sm text-muted-foreground">{scrub(warning)}</p>,
+          )}
+          {!health.isError && !health.data.warnings.length && <>
+            <dl className="flex flex-wrap gap-5">{health.data.cards.filter((card) => ['pixConversion', 'refundRate', 'chargebackRate', 'avgTicket', 'pendingSales'].includes(card.key))
+              .map((card) => <div key={card.key}><dt className="text-xs text-muted-foreground">{card.label}</dt><dd>{formatUnit(card.value, card.unit)}</dd></div>)}</dl>
+            <ul className="space-y-1 text-xs text-muted-foreground">{health.data.charts.byPaymentMethod?.map((method) =>
+              <li key={method.label}>{method.label} · {formatUnit(Number(method.approved ?? 0), 'int')} aprovadas · {formatUnit(Number(method.pending ?? 0), 'int')} pendentes</li>)}</ul>
+          </>}
         </>}
       </section>}
 
@@ -439,6 +465,8 @@ function TestPanel({ id }: { id: string }) {
         item: { objectId: statusTarget.row.id, level: 'campaign', action: statusTarget.action },
         label: statusTarget.action === 'pause' ? 'Campanha pausada na Meta' : 'Campanha ativada na Meta',
       })} />
+      <ChildrenStatusDialog dashboardId={id} period={period} target={childrenTarget} onClose={() => setChildrenTarget(null)}
+        onDone={() => void queryClient.invalidateQueries({ queryKey: testChangesQuery(id).queryKey })} />
       <Dialog open={!!history} onOpenChange={(open) => { if (!open) setHistory(null); }}>
         <DialogContent>
           <DialogHeader><DialogTitle>Últimas mudanças</DialogTitle></DialogHeader>

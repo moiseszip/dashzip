@@ -21,6 +21,8 @@ import { useWorkspaceContext } from '@/contexts/WorkspaceContext';
 import { useMask } from '@/contexts/StreamingModeContext';
 import { MaskedInput } from '@/components/Masked';
 import { useWorkspaces, type Workspace } from '@/hooks/useWorkspaces';
+import { useOverviewEmoji } from '@/hooks/useOverviewEmoji';
+import { ALL_PANELS_LABEL } from '@/lib/pageQueries';
 import { Check, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
 
 /**
@@ -28,8 +30,9 @@ import { Check, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
  * escolher o ativo. A barra lateral só seleciona; o resto mora aqui.
  */
 export function DashboardsCard() {
-  const { activeWorkspaceId, workspaces, setActiveWorkspace } = useWorkspaceContext();
+  const { activeWorkspaceId, isOverview, workspaces, setActiveWorkspace } = useWorkspaceContext();
   const { isLoading, createWorkspace, updateWorkspace, updateWorkspaceEmoji, deleteWorkspace } = useWorkspaces();
+  const overviewEmoji = useOverviewEmoji();
   const { mask } = useMask();
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -199,10 +202,25 @@ export function DashboardsCard() {
             <Loader2 className="h-4 w-4 animate-spin" />
             Carregando...
           </div>
-        ) : workspaces.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nenhum painel ainda. Crie o primeiro acima.</p>
         ) : (
           <div className="divide-y divide-border/60">
+            <div className="flex items-center gap-2 pb-3 last:pb-0">
+              <EmojiPicker
+                value={overviewEmoji.emoji}
+                onChange={overviewEmoji.setEmoji}
+                disabled={overviewEmoji.disabled}
+                label={`Emoji de ${ALL_PANELS_LABEL}`}
+              />
+              <span className="truncate text-sm font-medium text-foreground">{ALL_PANELS_LABEL}</span>
+              {isOverview && (
+                <span className="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-accent-readable">
+                  Ativo
+                </span>
+              )}
+            </div>
+            {workspaces.length === 0 && (
+              <p className="pt-3 text-sm text-muted-foreground">Nenhum painel ainda. Crie o primeiro acima.</p>
+            )}
             {workspaces.map((ws) => {
               const active = ws.id === activeWorkspaceId;
               const editing = ws.id === editingId;

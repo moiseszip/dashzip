@@ -1,3 +1,4 @@
+import { SalesController } from '../sales.controller';
 import { buildOrders, dayRangeBounds, periodStart, SaleRow, summarize } from '../sales-list';
 
 const row = (over: Partial<SaleRow> = {}): SaleRow => ({
@@ -27,6 +28,14 @@ const row = (over: Partial<SaleRow> = {}): SaleRow => ({
 });
 
 describe('buildOrders', () => {
+  it('"Anúncio antes" só em venda sem crédito de anúncio (UTM ou ad_id)', () => {
+    const touch = new Map([['s1', { at: '2026-11-08T15:00:00Z', campaign: 'c|120000000000001', ad: 'a|120000000000002' }]]);
+    const bio = { utm_medium: 'bio', utm_campaign: 'ig-bio', utm_content: 'arch' };
+    expect(buildOrders([row({ ...bio, ad_id: null })], [], new Map(), touch)[0].adBefore).toMatchObject({ ad: 'a|120000000000002' });
+    expect(buildOrders([row({ ...bio, ad_id: '120000000000002' })], [], new Map(), touch)[0].adBefore).toBeNull();
+  });
+
+
   it('junta o principal e o order bump num pedido só', () => {
     const orders = buildOrders(
       [
@@ -134,5 +143,44 @@ describe('periodStart', () => {
 
   it('7 dias atrás', () => {
     expect(periodStart('7', Date.parse('2026-11-08T00:00:00Z'))).toBe('2026-11-01T00:00:00.000Z');
+  });
+});
+
+describe('Vendas de todos os painéis', () => {
+  const since = '2026-11-08';
+  const until = since;
+
+  function overview() {
+    const service = Object.create(SalesController.prototype) as SalesController;
+    const workspaces = { list: jest.fn().mockResolvedValue([{ id: 'a', name: 'Oferta A' }, { id: 'b', name: 'Oferta B' }]) };
+    const readPanel = jest.fn(async (id: string) => {
+      const count = id === 'a' ? 50 : 1;
+      const rows = Array.from({ length: count }, (_, index) => row({
+        id: `${id}-${index}`, order_external_id: `pedido-${index}`,
+        currency: id === 'a' ? 'BRL' : 'USD',
+      }));
+      return {
+        response: { orders: buildOrders(rows, [], new Map()), warnings: [], source: 'webhook' },
+        amountOf: () => id === 'a' ? 27 : 135,
+        netRevenue: count * (id === 'a' ? 25 : 125),
+      };
+    });
+    Object.assign(service, { workspaces, readPanel });
+    return { service, workspaces, readPanel };
+  }
+
+  it('mantém um pedido com o mesmo ID externo em cada painel e soma o período todo em BRL', async () => {
+    const { service, workspaces } = overview();
+    const response = await service.overview('operador', { since, until, page: '2' });
+    expect(workspaces.list).toHaveBeenCalledWith('operador');
+    expect(response.pageCount).toBe(2);
+    expect(response.orders).toEqual([expect.objectContaining({ orderId: 'pedido-0', workspaceId: 'b', workspaceName: 'Oferta B' })]);
+    expect(response.summary).toMatchObject({ orders: 51, revenue: 1485, netRevenue: 1375, currency: 'BRL' });
+  });
+
+  it('recusa o filtro de um painel de outra conta antes de ler vendas', async () => {
+    const { service, readPanel } = overview();
+    await expect(service.overview('operador', { since, until, panel: 'outro' })).rejects.toMatchObject({ status: 403 });
+    expect(readPanel).not.toHaveBeenCalled();
   });
 });

@@ -272,24 +272,28 @@ export const CHECKOUT_SPECS: Record<string, CheckoutSpec> = {
   abacatepay: {
     platform: 'abacatepay',
     label: 'AbacatePay',
+    // Assinatura (data.checkout/payment) e checkout transparente (data.transparent).
     eventPaths: ['event'],
-    approvedEvents: ['subscription.completed'],
-    refundEvents: [],
-    statusPaths: [],
+    approvedEvents: ['subscription.completed', 'transparent.completed'],
+    refundEvents: ['transparent.refunded'],
+    // transparent.pending / transparent.failed: avisos do próprio app (a AbacatePay não avisa Pix gerado);
+    // o status decide entre pendente (PENDING) e recusada (EXPIRED, REFUSED, CANCELLED).
+    statusPaths: ['data.transparent.status'],
     approveWithoutStatus: false,
-    externalId: ['data.payment.id', 'data.checkout.id'],
-    email: ['data.customer.email'],
-    phone: ['data.customer.phone', 'data.customer.cellphone'],
-    name: ['data.customer.name'],
-    amount: { paths: ['data.payment.paidAmount', 'data.checkout.paidAmount'], cents: true },
-    fee: { paths: ['data.payment.platformFee', 'data.checkout.platformFee'], cents: true },
+    externalId: ['data.payment.id', 'data.checkout.id', 'data.transparent.id'],
+    // Pix sem cadastro de cliente: o contato vem no metadata da cobrança.
+    email: ['data.customer.email', 'data.transparent.metadata.email'],
+    phone: ['data.customer.phone', 'data.customer.cellphone', 'data.transparent.metadata.telefone'],
+    name: ['data.customer.name', 'data.transparent.metadata.nome'],
+    amount: { paths: ['data.payment.paidAmount', 'data.checkout.paidAmount', 'data.transparent.paidAmount', 'data.transparent.amount'], cents: true },
+    fee: { paths: ['data.payment.platformFee', 'data.checkout.platformFee', 'data.transparent.platformFee'], cents: true },
     currency: ['data.subscription.currency'],
     productName: ['productName'],
-    productId: ['data.checkout.items.0.id'],
-    paymentMethod: ['data.subscription.method'],
-    soldAt: ['data.payment.updatedAt', 'data.checkout.updatedAt'],
-    utm: utmUnder('data.checkout.metadata', 'data.payment.metadata'),
-    indexer: ['data.checkout.metadata.sck', 'data.payment.metadata.sck'],
+    productId: ['data.checkout.items.0.id', 'data.transparent.metadata.oferta'],
+    paymentMethod: ['data.subscription.method', 'data.payerInformation.method'],
+    soldAt: ['data.payment.updatedAt', 'data.checkout.updatedAt', 'data.transparent.updatedAt'],
+    utm: utmUnder('data.checkout.metadata', 'data.payment.metadata', 'data.transparent.metadata'),
+    indexer: ['data.checkout.metadata.sck', 'data.payment.metadata.sck', 'data.transparent.metadata.sck'],
   },
 
   wiapy: {

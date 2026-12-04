@@ -52,6 +52,18 @@ export interface WebEventInput {
   city: string | null;
   region: string | null;
   country: string | null;
+  /** Comprador informado pela página no InitiateCheckout. */
+  email?: string | null;
+  phone?: string | null;
+  fullName?: string | null;
+}
+
+/** user_data de um evento web: a visita e, no IC, o comprador que a página informou. */
+function webUserInput(e: WebEventInput): UserDataInput {
+  return {
+    externalId: e.visitorId, ip: e.ip, userAgent: e.userAgent, fbp: e.fbp, fbc: e.fbc, state: e.region, country: e.country,
+    email: e.email ?? null, phone: e.phone ?? null, fullName: e.fullName ?? null,
+  };
 }
 
 interface SendResult {
@@ -184,25 +196,14 @@ export class MetaCapiService {
         event_id: e.eventId,
         action_source: 'website',
         ...(e.url ? { event_source_url: e.url } : {}),
-        user_data: buildUserData({
-          externalId: e.visitorId,
-          ip: e.ip,
-          userAgent: e.userAgent,
-          fbp: e.fbp,
-          fbc: e.fbc,
-          state: e.region,
-          country: e.country,
-        }),
+        user_data: buildUserData(webUserInput(e)),
       }));
 
       const trace = debugContext.getStore();
       if (trace) {
         events.forEach((ev, i) => {
           const e = inputs[i];
-          trace.variable(`user_data — ${ev.event_name}`, explainUserData(
-            { externalId: e.visitorId, ip: e.ip, userAgent: e.userAgent, fbp: e.fbp, fbc: e.fbc, state: e.region, country: e.country },
-            ev.user_data,
-          ));
+          trace.variable(`user_data — ${ev.event_name}`, explainUserData(webUserInput(e), ev.user_data));
         });
       }
 

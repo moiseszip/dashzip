@@ -94,7 +94,7 @@ export class WorkspacesService {
 
 }
 
-function normalizeWorkspaceEmoji(value?: string | null) {
+export function normalizeWorkspaceEmoji(value?: string | null) {
   const emoji = value?.trim() || null;
   if (emoji && !isEmoji(emoji)) throw new BadRequestException('Use um emoji só.');
   return emoji;

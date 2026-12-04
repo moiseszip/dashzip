@@ -297,6 +297,9 @@ export class TrackingCollectController {
         city: ctx.city,
         region: ctx.region,
         country: ctx.country,
+        email: e.user?.email ?? null,
+        phone: e.user?.phone ?? null,
+        fullName: e.user?.name ?? null,
       }));
   }
 

@@ -1,7 +1,7 @@
 import { ReactNode, Suspense, createContext, useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { readSidebarCollapsed } from '@/lib/sidebarState';
-import { Outlet, useLocation } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { Logo } from '@/components/Logo';
 import { Sidebar } from '@/components/Sidebar';
 import { BottomNav } from '@/components/BottomNav';
@@ -10,6 +10,8 @@ import { AppErrorBoundary } from '@/components/AppErrorBoundary';
 import { WelcomeTour } from '@/components/WelcomeTour';
 import { cn } from '@/lib/utils';
 import { preloadMainPages } from '@/lib/routes';
+import { useWorkspaceContext } from '@/contexts/WorkspaceContext';
+import { isOverviewPage } from '@/lib/pageQueries';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 
 interface DashboardLayoutProps {
@@ -79,6 +81,8 @@ function Frame({ children, wide }: DashboardLayoutProps) {
 export function AppShell() {
   const [wide, setWide] = useState(false);
   const { pathname } = useLocation();
+  const { isOverview } = useWorkspaceContext();
+  const redirect = isOverview && !isOverviewPage(pathname) && pathname !== '/settings';
   const shell = useMemo(() => ({ setWide }), []);
   return (
     <ShellContext.Provider value={shell}>
@@ -87,12 +91,12 @@ export function AppShell() {
         <AppErrorBoundary inline resetKey={pathname}>
           <Suspense fallback={<RouteFallback />}>
             <div key={pathname} className="animate-page-in">
-              <Outlet />
+              {redirect ? <Navigate to="/finance" replace /> : <Outlet />}
             </div>
           </Suspense>
         </AppErrorBoundary>
       </Frame>
-      <WelcomeTour />
+      {!isOverview && <WelcomeTour />}
     </ShellContext.Provider>
   );
 }

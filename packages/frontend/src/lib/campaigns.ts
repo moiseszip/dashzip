@@ -38,6 +38,7 @@ export interface ObjectRow extends Metrics {
   accountCurrency: string;
   /** Data de criação na Meta (ISO); null em contas e objetos arquivados fora da lista. */
   createdTime: string | null;
+  lastChange?: CampaignLastChange | null;
 }
 
 export interface AccountInfo {
@@ -87,25 +88,44 @@ export interface SaveAccountsResponse {
 
 export type ActionName = 'pause' | 'activate' | 'set_daily_budget' | 'set_lifetime_budget';
 
+type ChangeMetrics = Pick<ObjectRow, 'sales' | 'roi' | 'status' | 'dailyBudget' | 'lifetimeBudget'>;
+
+export interface CampaignLastChange {
+  at: string;
+  period: DateRange | null;
+  sales: number | null;
+  roi: number | null;
+  budget: { amount: number; kind: 'daily' | 'lifetime'; currency: string } | null;
+}
+
 export interface ActionItem {
   objectId: string;
   level: Exclude<Level, 'account'>;
   action: ActionName;
   value?: number;
+  changeContext?: DateRange & ChangeMetrics;
 }
 
-export type RowPatch = Partial<Pick<ObjectRow, 'status' | 'effectiveStatus' | 'dailyBudget' | 'lifetimeBudget' | 'budgetLevel'>>;
+export type RowPatch = Partial<Pick<ObjectRow, 'status' | 'effectiveStatus' | 'dailyBudget' | 'lifetimeBudget' | 'budgetLevel' | 'lastChange'>>;
 
 export interface ActionResult {
   objectId: string;
   ok: boolean;
   code?: string;
   message?: string;
+  lastChangeError?: true;
   row?: RowPatch;
 }
 
 /** Intervalo do seletor de datas (dias de São Paulo, até 92 dias). */
 export interface DateRange { since: string; until: string }
+
+export function campaignChangeContext(
+  { sales, roi, status, dailyBudget, lifetimeBudget }: ChangeMetrics,
+  { since, until }: DateRange,
+): NonNullable<ActionItem['changeContext']> {
+  return { since, until, sales, roi, status, dailyBudget, lifetimeBudget };
+}
 
 export type SavedColumns = Partial<Record<Level, { columns: string[]; sort?: { key: string; dir: 'asc' | 'desc' } | null }>>;
 
@@ -115,6 +135,9 @@ export const campaignsApi = {
     api.put<{ columns: SavedColumns }>(`/preferences/${dashboardId}/campaign-columns`, { columns }),
   objects: (dashboardId: string, level: Level, range: DateRange) =>
     api.get<ObjectsResponse>(`/campaigns/${dashboardId}/objects?level=${level}&since=${range.since}&until=${range.until}`),
+  // Todos os conjuntos ou anúncios das campanhas, inclusive pausados sem entrega no período.
+  children: (dashboardId: string, level: 'adset' | 'ad', range: DateRange, campaignIds: string[]) =>
+    api.get<ObjectsResponse>(`/campaigns/${dashboardId}/objects?level=${level}&since=${range.since}&until=${range.until}&parentIds=${campaignIds.join(',')}&includeIdle=1`),
   availableAccounts: (dashboardId: string) =>
     api.get<AvailableAccountsResponse>(`/campaigns/${dashboardId}/available-accounts`),
   // Lista as contas de um token novo sem gravar nada; a gravação é no PUT /accounts.
@@ -126,6 +149,56 @@ export const campaignsApi = {
   actions: (dashboardId: string, items: ActionItem[]) =>
     api.post<{ validateOnly: boolean; results: ActionResult[] }>(`/campaigns/${dashboardId}/actions`, { items }),
 };
+
+export interface ChildStatusPlan {
+  /** Conjuntos ou anúncios que mudam de status. */
+  targets: Pick<ObjectRow, 'id' | 'name' | 'status'>[];
+  /** Já estão no status pedido. */
+  unchanged: number;
+  /** Status que o painel não alterna (arquivado, excluído, sem status). */
+  locked: number;
+}
+
+/** Separa os filhos de uma campanha entre os que mudam, os que já estão no status pedido e os que não dá para alternar. */
+export function childStatusPlan(rows: Pick<ObjectRow, 'id' | 'name' | 'status'>[], action: 'pause' | 'activate'): ChildStatusPlan {
+  const wanted = action === 'pause' ? 'PAUSED' : 'ACTIVE';
+  const plan: ChildStatusPlan = { targets: [], unchanged: 0, locked: 0 };
+  for (const row of rows) {
+    if (row.status === wanted) plan.unchanged += 1;
+    else if (row.status === 'ACTIVE' || row.status === 'PAUSED') plan.targets.push(row);
+    else plan.locked += 1;
+  }
+  return plan;
+}
+
+/** Envia blocos menores para caber no tempo da API e guarda o resultado de cada item. */
+export async function runCampaignBatch(
+  dashboardId: string, items: ActionItem[], onProgress: (completed: number) => void,
+): Promise<ActionResult[]> {
+  const results: ActionResult[] = [];
+  const blockSize = 10;
+  for (let start = 0; start < items.length; start += blockSize) {
+    const block = items.slice(start, start + blockSize);
+    let response: ActionResult[];
+    try {
+      response = (await campaignsApi.actions(dashboardId, block)).results;
+    } catch {
+      response = [];
+    }
+    const byId = new Map(response.map((result) => [result.objectId, result]));
+    const ordered = block.map(({ objectId }) => byId.get(objectId) ?? { objectId, ok: false, code: 'UNCONFIRMED' });
+    results.push(...ordered);
+    onProgress(results.length);
+    const stop = ordered.find(({ code }) => code === 'RATE_LIMITED' || code === 'UNCONFIRMED');
+    if (stop) {
+      results.push(...items.slice(start + block.length).map(({ objectId }) => ({
+        objectId, ok: false, code: 'SKIPPED', message: 'Não enviado. O lote foi interrompido.',
+      })));
+      break;
+    }
+  }
+  return results;
+}
 
 export type ColumnKind = 'money' | 'int' | 'pct' | 'ratio' | 'decimal' | 'date';
 
@@ -237,13 +310,13 @@ const ERROR_MESSAGES: Record<string, string> = {
   HIGH_BUDGET: 'O orçamento passa do máximo permitido pela Meta para esta conta.',
   META_UNAVAILABLE: 'A Meta não respondeu. Tente de novo em instantes.',
   SKIPPED: 'Não enviado: a Meta limitou as chamadas antes deste item.',
+  UNCONFIRMED: 'A confirmação do lote falhou. Atualize a tela para conferir quais alterações chegaram à Meta.',
   ACCOUNT_IN_OTHER_DASHBOARD: 'Esta conta já está em outro painel.',
   NOT_VISIBLE_TO_TOKEN: 'O token salvo não enxerga esta conta.',
 };
 
-/** META_REJECTED traz a mensagem da própria Meta, que é mais útil que um texto genérico. */
 export function actionErrorMessage(code?: string, message?: string) {
-  if (code === 'META_REJECTED' && message) return message;
+  if ((code === 'META_REJECTED' || code === 'RATE_LIMITED' || code === 'SKIPPED') && message) return message;
   return (code && ERROR_MESSAGES[code]) || message || 'A Meta recusou a alteração.';
 }
 
@@ -265,6 +338,25 @@ export function metricTone(key: ColumnKey, value: number | null | undefined): 'g
 /** Ajuste rápido de orçamento (+10 = +10%), arredondado em centavos e nunca abaixo de 0,01. */
 export function adjustBudget(current: number, percent: number) {
   return Math.max(0.01, Math.round(current * (1 + percent / 100) * 100) / 100);
+}
+
+/** Fator para exibir o orçamento na moeda selecionada. */
+export function budgetConversionFactor(accountCurrency: string, viewCurrency: string | undefined, usdBrl: number | null | undefined) {
+  if (!viewCurrency || viewCurrency === accountCurrency) return 1;
+  if (!usdBrl || usdBrl <= 0) return null;
+  if (accountCurrency === 'USD' && viewCurrency === 'BRL') return usdBrl;
+  if (accountCurrency === 'BRL' && viewCurrency === 'USD') return 1 / usdBrl;
+  return null;
+}
+
+export function sharedBudgetKind(rows: Pick<ObjectRow, 'level' | 'budgetLevel' | 'dailyBudget' | 'lifetimeBudget'>[]) {
+  const first = rows[0];
+  if (rows.length < 2 || (first.level !== 'campaign' && first.level !== 'adset')) return null;
+  const kind = (first.dailyBudget ?? 0) > 0 ? 'daily' : 'lifetime';
+  const field = kind === 'daily' ? 'dailyBudget' : 'lifetimeBudget';
+  const other = kind === 'daily' ? 'lifetimeBudget' : 'dailyBudget';
+  return rows.every((row) => row.level === first.level && row.budgetLevel === row.level &&
+    (row[field] ?? 0) > 0 && (row[other] ?? 0) <= 0) ? kind : null;
 }
 
 /** Valor do campo de orçamento no formato brasileiro (vírgula decimal, sem milhar). */

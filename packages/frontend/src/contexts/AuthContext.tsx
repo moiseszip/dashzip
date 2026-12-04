@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { setQueryCacheUser } from '@/lib/queryClient';
 import { clearCachedUserData } from '@/lib/workspaceCache';
 import { createIsolatedAuthClient, supabase } from '@/integrations/supabase/client';
 import { secondFactorState, verifyLoginCode, mfaErrorMessage } from '@/lib/mfa';
@@ -151,17 +152,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let isMounted = true;
+    let authEventCount = 0;
 
     // Listener for ONGOING auth changes (does NOT control isLoading)
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (event, currentSession) => {
+      (_event, currentSession) => {
         if (!isMounted) return;
+        const eventCount = ++authEventCount;
+        setQueryCacheUser(queryClient, currentSession?.user.id ?? null);
         setSession(currentSession);
         setSupabaseUser(currentSession?.user ?? null);
 
         if (currentSession?.user) {
+          setUser((current) => current?.id === currentSession.user.id ? current : null);
           fetchUserProfile(currentSession.user).then((profile) => {
-            if (isMounted) setUser(profile);
+            if (isMounted && authEventCount === eventCount) setUser(profile);
           });
           // Fora do callback: chamar o auth dentro dele pode travar o lock do supabase-js.
           window.setTimeout(() => {
@@ -188,12 +193,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const { data: { session: currentSession } } = await supabase.auth.getSession();
         if (!isMounted) return;
 
+        setQueryCacheUser(queryClient, currentSession?.user.id ?? null);
         setSession(currentSession);
         setSupabaseUser(currentSession?.user ?? null);
 
         if (currentSession?.user) {
+          const eventCount = authEventCount;
           const [profile] = await Promise.all([fetchUserProfile(currentSession.user), checkMfa()]);
-          if (isMounted) setUser(profile);
+          if (isMounted && authEventCount === eventCount) setUser(profile);
         }
       } catch (error) {
         console.error('[Auth] Failed to initialize session:', error);
@@ -217,7 +224,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       subscription.unsubscribe();
       window.removeEventListener(MFA_REQUIRED_EVENT, onMfaRequired);
     };
-  }, [AUTH_INIT_TIMEOUT_MS]);
+  }, [AUTH_INIT_TIMEOUT_MS, queryClient]);
 
   const login = async (email: string, password: string): Promise<{ success: boolean; isAdmin: boolean; mfaRequired?: boolean }> => {
     try {
@@ -319,6 +326,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSession(null);
       setMfaRequired(false);
       setMfaMethods({ totp: false, passkey: false });
+      setQueryCacheUser(queryClient, null);
       clearCachedUserData();
     } catch (error) {
       console.error('Logout error:', error);

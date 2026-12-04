@@ -157,14 +157,19 @@ O que mudou:
    barra inferior nem o cabeçalho.
 2. **Dados antes do toque** (`lib/pageQueries.ts`): cada tela principal
    declara chave e busca num lugar só. O hover/foco/toque no menu
-   (`preloadPath`) baixa o chunk **e** busca os dados no período padrão; com o
-   navegador ocioso, baixa o código de todas as telas do menu e os dados de
-   Resultado e Campanhas. Teste com API simulada a 0,8 s: Campanhas abriu em
+   (`preloadPath`) baixa o chunk e busca os dados da visão salva de Campanhas
+   ou do período padrão das outras telas. Com o navegador ocioso, baixa o
+   código das telas do menu e busca os dados de Resultado. Teste com API simulada a 0,8 s: Campanhas abriu em
    65 ms.
 3. **Sem tela vazia ao trocar período**: Resultado, Campanhas (no mesmo
    nível), Testes e Vendas mantêm os dados anteriores na tela enquanto chegam
    os novos (`placeholderData`).
-4. **Microinterações**: fade do conteúdo na troca de tela, toque com leve
+4. **Retomada da sessão**: Campanhas restaura o nível, período, busca e status
+   selecionados. Campanhas, Resultado e Testes recuperam os agregados da aba
+   do usuário autenticado por até 1 h e revalidam conforme o prazo de cache da
+   tela. O cache some no logout. Vendas detalhadas e o histórico de ações da
+   Meta ficam em memória.
+5. **Microinterações**: fade do conteúdo na troca de tela, toque com leve
    escala nos itens da barra inferior e loading que só aparece após ~150 ms.
    Todas respeitam "reduzir movimento".
 

@@ -167,6 +167,7 @@ export class RulesService {
     const performed: RunAction[] = [];
     try {
       evaluation = await this.evaluateRule(rule.workspace_id, rule.definition);
+      if (evaluation.accountErrors.length) runError = evaluation.accountErrors.join(' · ');
       const todo = evaluation.matches.filter((match) => match.action && !match.action.skipped).slice(0, MAX_ACTIONS_PER_RUN);
       if (todo.length) {
         const items: ActionItem[] = todo.map((match) => ({
@@ -204,7 +205,9 @@ export class RulesService {
   private async evaluateRule(workspaceId: string, definition: RuleDefinition) {
     const timeZone = await this.timezones.get(workspaceId);
     const { since, until } = windowRange(definition.window, dayInTimezone(new Date(), timeZone));
-    const objects = await this.campaigns.objects(workspaceId, { level: definition.level, since, until }, 'rules');
+    const objects = await this.campaigns.objects(
+      workspaceId, { level: definition.level, since, until }, 'rules', definition.conditions.map((condition) => condition.metric),
+    );
     const rows = objects.rows.filter((row) => inScope(row as unknown as RuleRow, definition));
     const matches = [];
     for (const row of rows) {
@@ -216,7 +219,12 @@ export class RulesService {
         action: plan(row as unknown as RuleRow, definition.action),
       });
     }
-    return { since, until, evaluated: rows.length, matches, warnings: objects.warnings };
+    // Conta da regra que a Meta não devolveu (limite de chamadas, token): a regra
+    // não enxerga os anúncios dela, então o histórico mostra o motivo.
+    const inRule = (accountId: string) => !definition.accountIds.length
+      || definition.accountIds.some((id) => id.replace(/^act_/, '') === accountId.replace(/^act_/, ''));
+    const accountErrors = (objects.accountErrors ?? []).filter((e) => inRule(e.accountId)).map((e) => `${e.name}: ${e.message}`);
+    return { since, until, evaluated: rows.length, matches, warnings: objects.warnings, accountErrors };
   }
 
   /** Avisos, com o CPA dos últimos 7 dias das contas da regra. */

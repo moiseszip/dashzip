@@ -36,4 +36,9 @@ export function clearCachedUserData() {
   for (const key of Object.keys(localStorage)) {
     if (key.startsWith(CACHE_PREFIX) || key.startsWith(ADMIN_PREFIX)) localStorage.removeItem(key);
   }
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith('dashzip:query-cache:') || key.startsWith('dashzip:campaigns:view:')) sessionStorage.removeItem(key);
+    }
+  } catch { /* storage unavailable */ }
 }

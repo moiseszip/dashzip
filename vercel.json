@@ -16,7 +16,11 @@
       "destination": "/api"
     },
     {
-      "source": "/((?!api/|assets/|sales-push-sw\\.js$|health).*)",
+      "source": "/privacy",
+      "destination": "/privacy.html"
+    },
+    {
+      "source": "/((?!privacy\\.html$|api/|assets/|sales-push-sw\\.js$|health).*)",
       "destination": "/index.html"
     }
   ],

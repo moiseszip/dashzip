@@ -61,6 +61,7 @@ const TestTracking = lazyWithReload(pageImports.tests);
 const Hotjar = lazyWithReload(pageImports.hotjar);
 const Rules = lazyWithReload(pageImports.rules);
 const Sales = lazyWithReload(pageImports.sales);
+const Journey = lazyWithReload(pageImports.journey);
 const Integrations = lazyWithReload(pageImports.integrations);
 const Settings = lazyWithReload(pageImports.settings);
 const Terms = lazyWithReload(pageImports.terms);
@@ -114,6 +115,7 @@ const App = () => (
                     <Route path="/vsl" element={<Navigate to="/hotjar" replace />} />
                     <Route path="/rules" element={<Rules />} />
                     <Route path="/sales" element={<Sales />} />
+                    <Route path="/journey" element={<Journey />} />
                     <Route path="/heatmap" element={<Navigate to="/hotjar" replace />} />
                     <Route path="/integrations" element={<Integrations />} />
                     <Route path="/settings" element={<Settings />} />

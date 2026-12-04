@@ -69,6 +69,7 @@ Cada documento segue o [template padrao](TEMPLATE.md). Consulte o [glossario](GL
 | [Regras automaticas](25-rules/rules.md) | Pausar, ativar e ajustar orcamento por condicao, com simulacao, historico e agendamento pelo pg_cron |
 | [Acompanhamento de testes](26-tests/tests.md) | Campanha x dia com lucro, ofertas pelo codigo no nome, ultima mudanca e saude do checkout |
 | [Hotjar](27-hotjar/hotjar.md) | Comportamento por pagina: mapa de cliques e de rolagem, retencao da pagina (rolagem, abandono, tempo), funil do quiz e retencao da VSL ([detalhe da VSL](27-hotjar/vsl.md)) |
+| [Jornada do cliente](32-customer-journey/customer-journey.md) | Caminho ate a compra e contribuicao de cada anuncio, alem do ultimo clique |
 | [Vendas](28-sales/sales.md) | Pedidos dos webhooks com Data padrao e cards de faturamento liquido, aprovadas, Pix, cartao e pendentes |
 
 ### Configuracoes

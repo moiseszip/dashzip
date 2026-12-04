@@ -1,16 +1,20 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ComponentType } from 'react';
 import { readSidebarCollapsed, writeSidebarCollapsed } from '@/lib/sidebarState';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import { PanelLeftClose, PanelLeftOpen, ArrowUpRight, BarChart3, BookOpen, Bug, ChevronDown, DollarSign, Flame, FlaskConical, Link2, Megaphone, Radar, Radio, Receipt, Settings, X } from 'lucide-react';
+import { PanelLeftClose, PanelLeftOpen, ArrowUpRight, BarChart3, BookOpen, Bug, ChevronDown, DollarSign, Flame, FlaskConical, Link2, Megaphone, Radar, Radio, Receipt, Settings, Waypoints, X, type LucideProps } from 'lucide-react';
 import { preloadPath } from '@/lib/routes';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Logo } from '@/components/Logo';
+import { GoogleAdsIcon, MetaIcon, PinterestIcon, TikTokIcon } from '@/components/icons/AdPlatformIcons';
 import { WorkspaceSwitcher } from '@/components/WorkspaceSwitcher';
+import { isOverviewPage } from '@/lib/pageQueries';
+import { useWorkspaceContext } from '@/contexts/WorkspaceContext';
 import { StreamingModeButton } from '@/components/StreamingModeButton';
 
-type NavGroupItem = { to?: string; icon?: typeof BarChart3; label: string };
+type IconType = ComponentType<LucideProps>;
+type NavGroupItem = { to?: string; icon?: IconType; label: string };
 type NavItem = { icon: typeof BarChart3; label: string } & ({ to: string } | { items: NavGroupItem[] });
 
 const navItems: NavItem[] = [
@@ -19,25 +23,26 @@ const navItems: NavItem[] = [
     icon: Megaphone,
     label: 'Campanhas',
     items: [
-      { to: '/campaigns/meta', label: 'Meta Ads' },
-      { label: 'Google Ads' },
-      { label: 'TikTok Ads' },
-      { label: 'Pinterest Ads' },
+      { to: '/campaigns/meta', icon: MetaIcon, label: 'Meta Ads' },
+      { icon: GoogleAdsIcon, label: 'Google Ads' },
+      { icon: TikTokIcon, label: 'TikTok Ads' },
+      { icon: PinterestIcon, label: 'Pinterest Ads' },
+      { to: '/tests', icon: FlaskConical, label: 'Acompanhamento de testes' },
     ],
   },
-  { to: '/tests', icon: FlaskConical, label: 'Acompanhamento de testes' },
-  { to: '/hotjar', icon: Flame, label: 'Hotjar' },
-  { to: '/sales', icon: DollarSign, label: 'Vendas' },
-  { to: '/costs', icon: Receipt, label: 'Custos' },
   {
     icon: Radar,
     label: 'Tracking',
     items: [
       { to: '/live', icon: Radio, label: 'Ao vivo' },
+      { to: '/journey', icon: Waypoints, label: 'Jornada do cliente' },
+      { to: '/hotjar', icon: Flame, label: 'Hotjar' },
       { to: '/preview', icon: Bug, label: 'Preview e debug' },
       { to: '/integrations', icon: Link2, label: 'Integrações' },
     ],
   },
+  { to: '/sales', icon: DollarSign, label: 'Vendas' },
+  { to: '/costs', icon: Receipt, label: 'Custos' },
 ];
 
 const navLinkClass = (isActive: boolean) =>
@@ -103,6 +108,7 @@ function NavGroup({ label, icon: Icon, items, collapsed, onNavClick }: {
             </DropdownMenuItem>
           ) : (
             <DropdownMenuItem key={item.label} disabled className="gap-2 text-muted-foreground data-[disabled]:opacity-100">
+              {item.icon && <item.icon className="h-4 w-4 shrink-0" aria-hidden="true" />}
               {comingSoon(item.label)}
             </DropdownMenuItem>
           ))}
@@ -138,7 +144,8 @@ function NavGroup({ label, icon: Icon, items, collapsed, onNavClick }: {
               <span>{item.label}</span>
             </NavLink>
           ) : (
-            <div key={item.label} aria-disabled="true" className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground">
+            <div key={item.label} aria-disabled="true" className="flex items-center gap-3 px-3 py-2 text-sm text-muted-foreground">
+              {item.icon && <item.icon className="h-4 w-4 shrink-0" aria-hidden="true" />}
               {comingSoon(item.label)}
             </div>
           ))}
@@ -164,6 +171,7 @@ export function Sidebar({ onNavClick, onCollapsedChange, onClose }: {
     onCollapsedChange?.(val);
   };
 
+  const { isOverview } = useWorkspaceContext();
   const renderItem = (item: NavItem) => 'items' in item ? (
     <NavGroup key={item.label} {...item} collapsed={collapsed} onNavClick={onNavClick} />
   ) : (
@@ -234,28 +242,32 @@ export function Sidebar({ onNavClick, onCollapsedChange, onClose }: {
         <WorkspaceSwitcher collapsed={collapsed} onNavClick={onNavClick} />
 
         <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain p-3 pt-4">
-          {navItems.map(renderItem)}
+          {navItems.filter((item) => !isOverview || ('to' in item && isOverviewPage(item.to))).map(renderItem)}
         </nav>
 
         <div className="mt-auto shrink-0 space-y-1 border-t border-foreground/5 p-3">
-          <Link
-            to="/docs"
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={onNavClick}
-            title="Documentação (abre em nova aba)"
-            aria-label="Documentação (abre em nova aba)"
-            className={cn(navLinkClass(false), collapsed && 'justify-center px-0')}
-          >
-            <BookOpen className="h-[18px] w-[18px] shrink-0" strokeWidth={1.5} aria-hidden="true" />
-            {!collapsed && (
-              <span className="inline-flex items-center gap-1.5">
-                Documentação
-                <ArrowUpRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-              </span>
-            )}
-          </Link>
-          <StreamingModeButton collapsed={collapsed} className={navLinkClass(false)} />
+          {!isOverview && (
+            <>
+              <Link
+                to="/docs"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={onNavClick}
+                title="Documentação (abre em nova aba)"
+                aria-label="Documentação (abre em nova aba)"
+                className={cn(navLinkClass(false), collapsed && 'justify-center px-0')}
+              >
+                <BookOpen className="h-[18px] w-[18px] shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                {!collapsed && (
+                  <span className="inline-flex items-center gap-1.5">
+                    Documentação
+                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                  </span>
+                )}
+              </Link>
+              <StreamingModeButton collapsed={collapsed} className={navLinkClass(false)} />
+            </>
+          )}
           <NavLink
             to="/settings"
             onClick={onNavClick}
