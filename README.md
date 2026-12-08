@@ -41,6 +41,8 @@ npm run setup -- migration --file supabase/migrations/<arquivo-novo>.sql   # qua
 git push   # a Vercel publica sozinha
 ```
 
+Se você já usa a integração Wiapy, aplique [a migration de renovação](supabase/migrations/20261207190000_wiapy_refresh_lease.sql) após o pull e antes do push. Ela adiciona a coordenação da renovação entre instâncias do backend.
+
 ## Documentação
 
 - [INSTALL.md](INSTALL.md) — roteiro de instalação para o agente.

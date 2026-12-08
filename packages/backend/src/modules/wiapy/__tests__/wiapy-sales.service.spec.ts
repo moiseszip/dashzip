@@ -1,6 +1,6 @@
 import { CacheService } from '../../../shared/services/cache.service';
-import { WiapyDisconnectedError } from '../wiapy-connection.service';
-import { CLOSED_PERIOD_TTL_MS, OPEN_PERIOD_TTL_MS, pool, WIAPY_UNAVAILABLE, WiapySalesService } from '../wiapy-sales.service';
+import { WiapyDisconnectedError, WiapyReconnectRequiredError } from '../wiapy-connection.service';
+import { CLOSED_PERIOD_TTL_MS, OPEN_PERIOD_TTL_MS, pool, WIAPY_RECONNECT_REQUIRED, WIAPY_UNAVAILABLE, WiapySalesService } from '../wiapy-sales.service';
 import { WiapyListSale } from '../wiapy-sales';
 
 const WS = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
@@ -112,6 +112,18 @@ describe('WiapySalesService.merge', () => {
     const result = await service.merge(WS, '2026-11-17', '2026-11-23', 'America/Sao_Paulo', stored);
     expect(result).toEqual({ rows: stored, source: 'webhook', warnings: [] });
     expect(connections.callTool).not.toHaveBeenCalled();
+  });
+
+  it('reconexão pendente: identifica o histórico parcial mesmo com o período em cache', async () => {
+    const { service, connections } = setup([[item(1)]]);
+    const stored = [{ id: 'a', external_id: 'x', status: 'approved' }];
+    await service.merge(WS, '2026-11-17', '2026-11-23', 'America/Sao_Paulo', stored);
+    connections.productIds.mockRejectedValue(new WiapyReconnectRequiredError());
+
+    const result = await service.merge(WS, '2026-11-17', '2026-11-23', 'America/Sao_Paulo', stored);
+
+    expect(result).toEqual({ rows: stored, source: 'webhook', warnings: [WIAPY_RECONNECT_REQUIRED] });
+    expect(connections.callTool).toHaveBeenCalledTimes(1);
   });
 
   it('Wiapy fora do ar: devolve o webhook com o aviso discreto, e não insiste a cada recarga', async () => {

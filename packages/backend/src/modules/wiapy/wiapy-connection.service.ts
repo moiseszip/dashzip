@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { setTimeout as delay } from 'node:timers/promises';
 import { CacheService } from '../../shared/services/cache.service';
 import { EncryptionService } from '../../shared/services/encryption.service';
 import { SupabaseService } from '../../shared/services/supabase.service';
@@ -11,6 +12,10 @@ import {
 const STATE_TTL_MS = 10 * 60_000;
 /** Renova o access token um minuto antes de vencer. */
 const REFRESH_MARGIN_MS = 60_000;
+// O OAuth tem timeout de 15 s. A reserva dura mais que a chamada e expira se a instância morrer.
+const REFRESH_LEASE_MS = 30_000;
+const REFRESH_WAIT_MS = 18_000;
+const REFRESH_POLL_MS = 400;
 
 interface ConnectionRow {
   workspace_id: string;
@@ -23,6 +28,8 @@ interface ConnectionRow {
   product_ids: string[] | null;
   status: 'connected' | 'reauth';
   connected_at: string;
+  updated_at: string;
+  refresh_lease_until: string | null;
 }
 
 export interface WiapyStatus {
@@ -33,8 +40,9 @@ export interface WiapyStatus {
   connectedAt: string | null;
 }
 
-/** Sem conexão ativa no painel (nunca conectou, desconectou ou precisa reconectar). */
+/** Sem conexão ativa no painel. */
 export class WiapyDisconnectedError extends Error {}
+export class WiapyReconnectRequiredError extends WiapyDisconnectedError {}
 
 /**
  * A conexão OAuth com a Wiapy de cada painel: começar (registro + PKCE +
@@ -140,6 +148,7 @@ export class WiapyConnectionService {
       status: 'connected',
       connected_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
+      refresh_lease_until: null,
     }, { onConflict: 'workspace_id' });
     if (saveError) throw new WiapyOAuthError('Não foi possível salvar a conexão.');
     this.cache.invalidateByPrefix(`wiapy:${data.workspace_id}:`);
@@ -157,8 +166,7 @@ export class WiapyConnectionService {
 
   /** Produtos da Wiapy vinculados ao painel (vazio = conta inteira). Lança WiapyDisconnectedError sem conexão. */
   async productIds(workspaceId: string): Promise<string[]> {
-    const row = await this.read(workspaceId);
-    if (!row || row.status !== 'connected') throw new WiapyDisconnectedError();
+    const row = await this.readConnected(workspaceId);
     return (row.product_ids ?? []).filter((id) => /^[0-9a-f]{24}$/i.test(id));
   }
 
@@ -170,8 +178,8 @@ export class WiapyConnectionService {
     } catch (error) {
       if (!(error instanceof WiapyMcpError) || error.kind !== 'auth') throw error;
       this.mcp.forget(token);
-      this.cache.invalidate(this.tokenKey(workspaceId));
-      return this.mcp.callTool(await this.accessToken(workspaceId, true), name, args);
+      if (this.cache.get<string>(this.tokenKey(workspaceId)) === token) this.cache.invalidate(this.tokenKey(workspaceId));
+      return this.mcp.callTool(await this.accessToken(workspaceId, token), name, args);
     }
   }
 
@@ -179,51 +187,86 @@ export class WiapyConnectionService {
     return `wiapy:${workspaceId}:access`;
   }
 
-  private async accessToken(workspaceId: string, force = false): Promise<string> {
-    if (!force) {
-      const cached = this.cache.get<string>(this.tokenKey(workspaceId));
-      if (cached) return cached;
-    }
+  private async accessToken(workspaceId: string, rejectedToken?: string): Promise<string> {
+    const cached = this.cache.get<string>(this.tokenKey(workspaceId));
+    if (cached && cached !== rejectedToken) return cached;
     const pending = this.refreshing.get(workspaceId);
-    if (pending) return pending;
-    const work = this.loadToken(workspaceId, force).finally(() => this.refreshing.delete(workspaceId));
+    if (pending) {
+      const token = await pending;
+      return token === rejectedToken ? this.accessToken(workspaceId, rejectedToken) : token;
+    }
+    const work = this.loadToken(workspaceId, rejectedToken).finally(() => this.refreshing.delete(workspaceId));
     this.refreshing.set(workspaceId, work);
     return work;
   }
 
-  private async loadToken(workspaceId: string, force: boolean): Promise<string> {
-    const row = await this.read(workspaceId);
-    if (!row || row.status !== 'connected') throw new WiapyDisconnectedError();
-    const expiresAt = row.access_expires_at ? Date.parse(row.access_expires_at) : 0;
-    if (!force && row.access_token_enc && expiresAt - REFRESH_MARGIN_MS > Date.now()) {
-      const token = this.encryption.decrypt(row.access_token_enc);
-      this.cache.set(this.tokenKey(workspaceId), token, expiresAt - REFRESH_MARGIN_MS - Date.now());
-      return token;
-    }
+  private async loadToken(workspaceId: string, rejectedToken?: string): Promise<string> {
+    const deadline = Date.now() + REFRESH_WAIT_MS;
+    do {
+      const row = await this.readConnected(workspaceId);
+      const now = Date.now();
+      const expiresAt = row.access_expires_at ? Date.parse(row.access_expires_at) : 0;
+      if (row.access_token_enc && expiresAt - REFRESH_MARGIN_MS > now) {
+        const token = this.encryption.decrypt(row.access_token_enc);
+        if (token !== rejectedToken) {
+          this.cache.set(this.tokenKey(workspaceId), token, expiresAt - REFRESH_MARGIN_MS - now);
+          return token;
+        }
+      }
+      if (!row.refresh_lease_until || Date.parse(row.refresh_lease_until) <= now) {
+        const lease = new Date(now + REFRESH_LEASE_MS).toISOString();
+        const { data, error } = await this.supabase.getClient().from('wiapy_connections')
+          .update({ refresh_lease_until: lease }).eq('workspace_id', workspaceId)
+          .eq('status', 'connected').eq('updated_at', row.updated_at)
+          .or(`refresh_lease_until.is.null,refresh_lease_until.lte.${new Date(now).toISOString()}`)
+          .select('workspace_id').maybeSingle();
+        if (error) throw new Error('Não foi possível reservar a renovação da Wiapy.');
+        if (data) {
+          const token = await this.refreshWithLease(row, lease);
+          if (token) return token;
+        }
+      }
+      if (Date.now() < deadline) await delay(REFRESH_POLL_MS);
+    } while (Date.now() < deadline);
+    throw new Error('A renovação da Wiapy ainda está em andamento.');
+  }
 
-    const clientId = this.encryption.decrypt(row.client_id_enc);
+  private async refreshWithLease(row: ConnectionRow, lease: string): Promise<string | null> {
     let tokens: WiapyTokens;
     try {
-      tokens = await refreshTokens(this.fetchFn, { clientId, refreshToken: this.encryption.decrypt(row.refresh_token_enc) });
+      tokens = await refreshTokens(this.fetchFn, {
+        clientId: this.encryption.decrypt(row.client_id_enc),
+        refreshToken: this.encryption.decrypt(row.refresh_token_enc),
+      });
     } catch (error) {
       if (error instanceof WiapyOAuthError && error.invalidGrant) {
-        await this.supabase.getClient().from('wiapy_connections')
-          .update({ status: 'reauth', access_token_enc: null, updated_at: new Date().toISOString() }).eq('workspace_id', workspaceId);
-        this.logger.warn(`Wiapy do painel ${workspaceId} precisa ser reconectada`);
-        throw new WiapyDisconnectedError();
+        const saved = await this.finishRefresh(row, lease, { status: 'reauth', access_token_enc: null });
+        if (!saved) return null;
+        this.logger.warn(`Wiapy do painel ${row.workspace_id} precisa ser reconectada`);
+        throw new WiapyReconnectRequiredError();
       }
+      await this.finishRefresh(row, lease, {});
       throw error;
     }
     const update: Record<string, unknown> = {
       access_token_enc: this.encryption.encrypt(tokens.accessToken),
       access_expires_at: new Date(tokens.expiresAt).toISOString(),
-      updated_at: new Date().toISOString(),
     };
     // Refresh token rotativo: o novo substitui o anterior.
     if (tokens.refreshToken) update.refresh_token_enc = this.encryption.encrypt(tokens.refreshToken);
-    await this.supabase.getClient().from('wiapy_connections').update(update).eq('workspace_id', workspaceId);
-    this.cache.set(this.tokenKey(workspaceId), tokens.accessToken, Math.max(0, tokens.expiresAt - REFRESH_MARGIN_MS - Date.now()));
+    if (!await this.finishRefresh(row, lease, update)) return null;
+    this.cache.set(this.tokenKey(row.workspace_id), tokens.accessToken, Math.max(0, tokens.expiresAt - REFRESH_MARGIN_MS - Date.now()));
     return tokens.accessToken;
+  }
+
+  private async finishRefresh(row: ConnectionRow, lease: string, values: Record<string, unknown>): Promise<boolean> {
+    const { data, error } = await this.supabase.getClient().from('wiapy_connections')
+      .update({ ...values, refresh_lease_until: null, updated_at: new Date().toISOString() })
+      .eq('workspace_id', row.workspace_id).eq('status', 'connected')
+      .eq('updated_at', row.updated_at).eq('refresh_lease_until', lease)
+      .select('workspace_id').maybeSingle();
+    if (error) throw new Error('Não foi possível salvar o estado da renovação da Wiapy.');
+    return !!data;
   }
 
   private async revokeStored(workspaceId: string) {
@@ -240,12 +283,19 @@ export class WiapyConnectionService {
     this.cache.invalidate(this.tokenKey(workspaceId));
   }
 
+  private async readConnected(workspaceId: string): Promise<ConnectionRow> {
+    const row = await this.read(workspaceId);
+    if (!row) throw new WiapyDisconnectedError();
+    if (row.status === 'reauth') throw new WiapyReconnectRequiredError();
+    return row;
+  }
+
   private async read(workspaceId: string): Promise<ConnectionRow | null> {
     const { data, error } = await this.supabase.getClient().from('wiapy_connections')
-      .select('workspace_id,user_id,client_id_enc,refresh_token_enc,access_token_enc,access_expires_at,account_name,product_ids,status,connected_at')
+      .select('workspace_id,user_id,client_id_enc,refresh_token_enc,access_token_enc,access_expires_at,account_name,product_ids,status,connected_at,updated_at,refresh_lease_until')
       .eq('workspace_id', workspaceId).maybeSingle();
-    // Tabela ausente (migration não aplicada) ou erro: trata como desconectado.
-    if (error) return null;
+    if (error?.code === '42P01' || error?.code === 'PGRST205') return null;
+    if (error) throw new Error('Não foi possível consultar a conexão da Wiapy.');
     return (data as ConnectionRow | null) ?? null;
   }
 }

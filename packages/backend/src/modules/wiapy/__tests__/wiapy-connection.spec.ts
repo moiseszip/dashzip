@@ -1,6 +1,6 @@
 import { CacheService } from '../../../shared/services/cache.service';
 import { EncryptionService } from '../../../shared/services/encryption.service';
-import { WiapyConnectionService, WiapyDisconnectedError } from '../wiapy-connection.service';
+import { WiapyConnectionService, WiapyDisconnectedError, WiapyReconnectRequiredError } from '../wiapy-connection.service';
 import { readRpc, toolPayload } from '../wiapy-mcp.client';
 import { appOrigin, authorizeUrl, hashState, parsePastedCallback, pkcePair } from '../wiapy-oauth';
 import { createHash } from 'crypto';
@@ -30,12 +30,17 @@ function fakeDb() {
     const builder: any = {
       select: () => { if (action.kind !== 'select') returning = true; return builder; },
       eq: (column: string, value: unknown) => { filters.push((row) => row[column] === value); return builder; },
+      or: (expression: string) => {
+        const deadline = expression.split('refresh_lease_until.lte.')[1];
+        filters.push((row) => !row.refresh_lease_until || row.refresh_lease_until <= deadline);
+        return builder;
+      },
       lt: (column: string, value: string) => { filters.push((row) => row[column] < value); return builder; },
       update: (value: any) => { action = { kind: 'update', value }; return builder; },
       delete: () => { action = { kind: 'delete' }; return builder; },
       insert: (value: any) => { action = { kind: 'insert', value }; return builder; },
       upsert: (value: any) => { action = { kind: 'upsert', value }; return builder; },
-      maybeSingle: async () => { const r = run(); return { data: r.data?.[0] ?? null, error: null }; },
+      maybeSingle: async () => { const r = run(); return { data: r.data?.[0] ? { ...r.data[0] } : null, error: null }; },
       then: (resolve: any, reject: any) => Promise.resolve(run()).then(resolve, reject),
     };
     return builder;
@@ -47,9 +52,10 @@ function setup() {
   const db = fakeDb();
   const supabase = { getClient: () => db.client };
   const encryption = new EncryptionService({ get: () => 'chave-de-teste', getOrThrow: () => 'x' } as any);
-  const service = new WiapyConnectionService(supabase as any, encryption, new CacheService());
+  const instance = () => new WiapyConnectionService(supabase as any, encryption, new CacheService());
+  const service = instance();
   const requests: { url: string; body: string }[] = [];
-  const responses: Record<string, (body: string) => Response> = {};
+  const responses: Record<string, (body: string) => Response | Promise<Response>> = {};
   service.fetchFn = (async (input: any, init: any) => {
     const url = String(input);
     requests.push({ url, body: String(init?.body ?? '') });
@@ -59,7 +65,7 @@ function setup() {
   }) as any;
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
-  return { db, encryption, service, requests, responses, json };
+  return { db, encryption, service, instance, requests, responses, json };
 }
 
 function connected(env: ReturnType<typeof setup>, over: Record<string, unknown> = {}) {
@@ -70,6 +76,7 @@ function connected(env: ReturnType<typeof setup>, over: Record<string, unknown> 
     access_token_enc: env.encryption.encrypt('access-old'),
     access_expires_at: new Date(Date.now() + 3600_000).toISOString(),
     account_name: 'Operador', product_ids: [], status: 'connected', connected_at: '2026-11-23T00:00:00Z',
+    updated_at: '2026-11-23T00:00:00Z', refresh_lease_until: null,
     ...over,
   });
 }
@@ -179,6 +186,84 @@ describe('renovação do token', () => {
     expect(env.requests.filter((r) => r.url.endsWith('/oauth/token'))).toHaveLength(1);
   });
 
+  it('instâncias diferentes renovam uma vez e reaproveitam o token salvo', async () => {
+    const env = setup();
+    connected(env, { access_expires_at: null, refresh_lease_until: '2026-11-23T00:00:00Z' });
+    const worker = env.instance();
+    const tokens: string[] = [];
+    let releaseRefresh!: () => void;
+    const refresh = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+    let startedRefresh!: () => void;
+    const started = new Promise<void>((resolve) => { startedRefresh = resolve; });
+    env.responses['https://mcp.wiapy.com/oauth/token'] = async () => {
+      startedRefresh();
+      await refresh;
+      return env.json(200, { access_token: 'access-new', refresh_token: 'refresh-new', expires_in: 3600 });
+    };
+    mcp(env, (token) => { tokens.push(token); return null; });
+    worker.fetchFn = env.service.fetchFn;
+
+    const first = env.service.callTool(WS, 'my_sales_list', {});
+    await started;
+    const second = worker.callTool(WS, 'my_sales_list', {});
+    await Promise.resolve();
+    releaseRefresh();
+    await Promise.all([first, second]);
+
+    expect(env.requests.filter((r) => r.url.endsWith('/oauth/token'))).toHaveLength(1);
+    expect(new Set(tokens)).toEqual(new Set(['access-new']));
+    expect(env.db.tables.wiapy_connections[0]).toMatchObject({ status: 'connected', refresh_lease_until: null });
+  });
+
+  it('um 401 atrasado reaproveita o token que outra instância já renovou', async () => {
+    const env = setup();
+    connected(env);
+    const worker = env.instance();
+    env.responses['https://mcp.wiapy.com/oauth/token'] = () => env.json(200, { access_token: 'access-new', expires_in: 3600 });
+    mcp(env);
+    worker.fetchFn = env.service.fetchFn;
+    await worker.callTool(WS, 'my_sales_list', {});
+    mcp(env, (token) => token === 'access-old' ? new Response('{}', { status: 401 }) : null);
+    await env.service.callTool(WS, 'my_sales_list', {});
+
+    worker.fetchFn = env.service.fetchFn;
+    await expect(worker.callTool(WS, 'my_sales_list', {})).resolves.toEqual({ ok: true });
+    expect(env.requests.filter((r) => r.url.endsWith('/oauth/token'))).toHaveLength(1);
+  });
+
+  it('falha temporária libera a reserva e permite renovar na próxima consulta', async () => {
+    const env = setup();
+    connected(env, { access_expires_at: null });
+    env.responses['https://mcp.wiapy.com/oauth/token'] = () => env.json(502, {});
+    mcp(env);
+    await expect(env.service.callTool(WS, 'my_sales_list', {})).rejects.toThrow(/502/);
+    expect(env.db.tables.wiapy_connections[0]).toMatchObject({ status: 'connected', refresh_lease_until: null });
+
+    env.responses['https://mcp.wiapy.com/oauth/token'] = () => env.json(200, { access_token: 'access-new', expires_in: 3600 });
+    await expect(env.service.callTool(WS, 'my_sales_list', {})).resolves.toEqual({ ok: true });
+  });
+
+  it('um refresh recusado da conexão anterior não invalida uma reconexão concluída', async () => {
+    const env = setup();
+    connected(env, { access_expires_at: null });
+    env.responses['https://mcp.wiapy.com/oauth/token'] = () => {
+      // A reconexão salvou novas credenciais enquanto a chamada anterior estava em voo.
+      Object.assign(env.db.tables.wiapy_connections[0], {
+        access_token_enc: env.encryption.encrypt('access-reconnected'),
+        access_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+        updated_at: new Date().toISOString(),
+        refresh_lease_until: null,
+      });
+      return env.json(400, { error: 'invalid_grant' });
+    };
+    const tokens: string[] = [];
+    mcp(env, (token) => { tokens.push(token); return null; });
+
+    await expect(env.service.callTool(WS, 'my_sales_list', {})).resolves.toEqual({ ok: true });
+    expect(new Set(tokens)).toEqual(new Set(['access-reconnected']));
+    expect(env.db.tables.wiapy_connections[0].status).toBe('connected');
+  });
+
   it('token recusado pelo MCP (401): renova e tenta de novo uma vez', async () => {
     const env = setup();
     connected(env);
@@ -187,12 +272,13 @@ describe('renovação do token', () => {
     await expect(env.service.callTool(WS, 'my_sales_list', {})).resolves.toEqual({ ok: true });
   });
 
-  it('refresh token recusado: marca para reconectar e trata como desconectada', async () => {
+  it('refresh token recusado: sinaliza reconexão agora e nas próximas leituras', async () => {
     const env = setup();
     connected(env, { access_expires_at: null });
     env.responses['https://mcp.wiapy.com/oauth/token'] = () => env.json(400, { error: 'invalid_grant' });
-    await expect(env.service.callTool(WS, 'my_sales_list', {})).rejects.toBeInstanceOf(WiapyDisconnectedError);
-    expect(env.db.tables.wiapy_connections[0].status).toBe('reauth');
+    await expect(env.service.callTool(WS, 'my_sales_list', {})).rejects.toBeInstanceOf(WiapyReconnectRequiredError);
+    await expect(env.service.productIds(WS)).rejects.toBeInstanceOf(WiapyReconnectRequiredError);
+    expect(env.db.tables.wiapy_connections[0]).toMatchObject({ status: 'reauth', refresh_lease_until: null });
     expect(await env.service.status(WS)).toMatchObject({ connected: false, needsReconnect: true });
   });
 

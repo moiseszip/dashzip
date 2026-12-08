@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { CacheService } from '../../shared/services/cache.service';
 import { SupabaseService } from '../../shared/services/supabase.service';
 import { dayInTimezone } from '../../shared/helpers/timezone';
-import { WiapyConnectionService, WiapyDisconnectedError } from './wiapy-connection.service';
+import { WiapyConnectionService, WiapyDisconnectedError, WiapyReconnectRequiredError } from './wiapy-connection.service';
 import {
   inPeriod, listWindow, LiveSaleRow, mergeSales, parseListPage, parseOrigin, toSaleRow, WiapyListSale, WiapyOrigin,
 } from './wiapy-sales';
@@ -25,6 +25,7 @@ const MAX_DETAILS_PER_LOAD = 300;
 const DETAILS_BUDGET_MS = 25_000;
 
 export const WIAPY_UNAVAILABLE = 'Faturamento da Wiapy indisponível agora: mostrando só as vendas recebidas por webhook.';
+export const WIAPY_RECONNECT_REQUIRED = 'Histórico incompleto. Só as vendas recebidas por webhook estão sendo exibidas. Reconecte a Wiapy em Tracking → Integrações → Checkout.';
 
 interface PeriodResult {
   sales: WiapyListSale[];
@@ -93,7 +94,10 @@ export class WiapySalesService {
     try {
       period = await this.period(workspaceId, since, until, timeZone);
     } catch (error) {
-      if (error instanceof WiapyDisconnectedError) return { rows: filterStatuses(stored, options.statuses), source: 'webhook', warnings };
+      if (error instanceof WiapyDisconnectedError) {
+        if (error instanceof WiapyReconnectRequiredError) warnings.push(WIAPY_RECONNECT_REQUIRED);
+        return { rows: filterStatuses(stored, options.statuses), source: 'webhook', warnings };
+      }
       this.logger.warn(`Wiapy indisponível para o painel ${workspaceId}: ${(error as Error)?.message ?? error}`);
       return { rows: filterStatuses(stored, options.statuses), source: 'webhook', warnings: [WIAPY_UNAVAILABLE] };
     }

@@ -64,12 +64,22 @@ log nem para o front: `GET /api/integrations/wiapy` devolve só
 
 ### Renovação
 
-O access token fica em memória até um minuto antes de vencer. Vencido, é
-renovado pelo refresh token, e se a Wiapy rotacionar o refresh token o novo
-substitui o anterior. Chamadas paralelas esperam a mesma renovação. Um 401 do
-MCP força uma renovação e uma nova tentativa. Se a Wiapy recusar o refresh token
-(`invalid_grant`), a conexão vira `status = 'reauth'`, as telas voltam ao webhook
-e o card pede **Reconectar**.
+O access token fica em memória até um minuto antes de vencer. O Supabase reserva
+a renovação por painel para uma única instância do backend por vez. As demais
+reaproveitam o token salvo pela primeira. A reserva expira em 30 segundos e uma
+falha temporária a libera para a próxima consulta. Se a Wiapy emitir um novo
+refresh token, ele é salvo junto ao novo access token. Um 401 do MCP reaproveita
+uma renovação já concluída por outra instância ou inicia uma renovação e tenta
+a consulta novamente.
+
+Quando a Wiapy recusa a credencial de renovação, a conexão passa para `reauth`.
+Resultado, Vendas e Campanhas mostram o aviso de histórico incompleto enquanto
+usam os pedidos do webhook. Abra **Tracking → Integrações → Checkout**, clique
+em **Conectar Wiapy** e autorize **Vendas → Leitura** para restabelecer a consulta.
+Depois confira o mesmo período em Resultado.
+
+Em instalações existentes, aplique a migration
+`20261207190000_wiapy_refresh_lease.sql` antes de publicar esta versão.
 
 ## Leitura na hora
 
