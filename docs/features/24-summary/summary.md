@@ -1,7 +1,7 @@
 # Resumo personalizável
 
 > **Modulo:** `packages/backend/src/modules/summary` | **Pagina:** tela Resultado
-> **Ultima atualizacao:** 2026-11-27
+> **Ultima atualizacao:** 2026-12-23
 > **Status:** Revisao
 
 ---
@@ -17,7 +17,7 @@ A tela inicial de números da operação. O usuário monta a tela numa grade: ar
 3. O ícone de lápis ao lado dos filtros abre o modo Personalizar. **Atualizar** fica à direita, com texto e ícone; no celular, sobe para a linha do título. No modo Personalizar:
    - **Arrastar**: pega o card e solta onde quiser na grade da seção; solto sobre outra seção, ele muda de seção (a seção de destino fica destacada durante o arraste).
    - **Redimensionar**: alça no canto inferior direito; para a direita aumenta a largura, para baixo a altura, encaixando nos passos da grade (12 colunas, linhas de 44 px, 12 px de espaço).
-   - **Adicionar card**: abre o catálogo inteiro por categoria (Geral, Vendas, Impostos/taxas/despesas, Mídia, Rastreio), com busca. Qualquer card ou gráfico vai para qualquer seção; o que já está em outra seção é movido.
+   - **Adicionar card**: abre o catálogo inteiro por categoria (Geral, Vendas, Assinaturas, Impostos/taxas/despesas, Mídia, Rastreio), com busca. Qualquer card ou gráfico vai para qualquer seção; o que já está em outra seção é movido.
    - Seções: criar (Nova seção), renomear, subir/descer, começar recolhida e remover (os cards dela voltam para o catálogo).
    - Teclado e alternativa ao arraste: cada card é focável; setas movem, Shift + setas redimensionam, Delete remove. O menu "…" do card tem Mover para cima/baixo e Mover para seção….
    - Salvar, Cancelar, Exportar (JSON v2), Importar (v1 ou v2) e Restaurar padrão.
@@ -63,6 +63,26 @@ A primeira opção do seletor reúne os painéis da conta autenticada. O menu da
 | RN-18 | Cor de ganho/perda | Lucro e Margem (pelo sinal), ROI e ROAS (contra 1) | Verde (`text-success`) acima, vermelho (`text-destructive`) abaixo, cor normal no empate ou sem dado. Vale também para a série Lucro dos gráficos. A seta da comparação com o período anterior segue a regra de melhor/pior, separada. ROI aparece sem o "x"; ROAS mantém |
 | RN-19 | Ajuda dos cards | Ícone de informação ao lado do nome | Ao passar o mouse, tocar ou acionar pelo teclado, mostra o significado e a fórmula ou a origem do dado. |
 | RN-20 | Dia da semana e hora | `byDayOfWeek`, `byHour` | Pedidos aprovados e faturamento pelo dia da semana (sempre os 7, de domingo a sábado) e pela hora (sempre as 24) no fuso do painel; sem venda = zero. No gráfico, o dia aparece abreviado (Dom…Sáb) e a dica abre ao passar o mouse ou ao tocar na coluna |
+| RN-22 | Assinante | Cards de `recurrence` | Cliente (e-mail) com assinatura paga naquele instante. Pix gerado e nunca pago não conta. A Wiapy não informa a data do cancelamento, então a assinatura encerrada vale até o fim do último período pago. Renovação com até 5 dias de atraso conta como contínua depois de paga; enquanto não paga, o assinante está fora da base |
+| RN-23 | MRR | `mrr`, `arr`, `activeSubscribers`, `recurrenceArpu` | Foto da base no fim do período (agora, se ele inclui hoje). Soma do valor cobrado, antes das taxas, por mês: trimestral ÷ 3, semestral ÷ 6, anual ÷ 12. Order bump na primeira cobrança não entra. `mrrToday` é o MRR das assinaturas que começaram hoje, qualquer que seja o período, e não tem comparação |
+| RN-24 | Churn | `churnRate`, `churnValue`, `churnLogo` | Compara a base no início e no fim do período. Logo = assinantes que saíram; rate = logo ÷ assinantes no início (`null` sem base); value = MRR perdido por saída ou plano mais barato. Troca de plano não é churn de cliente |
+| RN-25 | Receita de assinaturas | `planTakeRate` | Bruto aprovado de planos ÷ faturamento bruto. A venda casa com o plano pelo id do produto na Wiapy, porque o webhook usa outro nome e outro id |
+| RN-26 | Fonte das assinaturas | — | Uma fonte por checkout, hoje só a Wiapy ([Assinaturas por checkout](../33-subscriptions/subscriptions.md)). Sem fonte, os cards ficam `null`; se ela falhar, também, com aviso. Seguem o filtro de checkout, mas não o de produto. Em Todos painéis, a assinatura que aparece em dois painéis da mesma conta conta uma vez |
+
+### Comparação com a UTMify (assinaturas)
+
+As definições da UTMify saíram das dicas dos cards no app dela (23/12/2026). Ela parte das vendas do período e de uma marcação manual por produto (Mensal, Anual, Não recorrente):
+
+| Card | UTMify | Dash.zip |
+|---|---|---|
+| MRR | receita de produtos mensais + anuais ÷ 12, no período | valor mensal da base ativa no fim do período |
+| ARR | 12 × MRR | igual |
+| Assinantes ativos | clientes únicos que pagaram produto recorrente no período | clientes únicos com assinatura paga no fim do período |
+| Churn | % dos assinantes do período anterior que não pagaram no atual | % dos assinantes do início que não estão no fim |
+| ARPU de recorrência | receita recorrente ÷ assinantes ativos | MRR ÷ assinantes ativos |
+| Take rate de plano | % da receita que vem de produto recorrente | igual (`planTakeRate`) |
+
+Pela regra dela, o número muda com o período: em "Hoje", o MRR seria só o que foi pago no dia.
 
 ### Origem das vendas
 
@@ -116,6 +136,7 @@ interface SeriesPoint { label: string; [metric: string]: string | number | null 
 |---|---|
 | `general` | `grossRevenue`, `netRevenue`, `spend`, `profit` (BRL); `roi`, `roas` (ratio); `margin` (pct); `cpa` (BRL) |
 | `sales` | `sales` (int); `avgTicket` = ARPU (BRL); `pendingSales` (int); `pendingRevenue` (BRL); `pixConversion`, `refundRate` (pct); `refundedRevenue` (BRL); `chargebackRate` (pct) |
+| `recurrence` | `mrr`, `mrrToday`, `arr` (BRL); `activeSubscribers`, `newSubscribers` (int); `churnRate` (pct); `churnValue` (BRL); `churnLogo` (int); `recurrenceArpu` (BRL); `planTakeRate` (pct). Fora do layout padrão: entram por **Personalizar → Adicionar card → Assinaturas** |
 | `costs` | `fees`, `taxes`, `mediaTax`, `productCosts`, `expenses` (BRL) |
 | `media` | `impressions`, `clicks` (int); `ctr` (pct); `cpc`, `cpm` (BRL); `landingPageViews`, `initiateCheckouts` (int); `costPerCheckout` (BRL) |
 | `tracking` | `sessions`, `checkoutClicks` (int); `checkoutClickRate`, `sessionConversion` (pct) |

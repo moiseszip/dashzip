@@ -154,7 +154,7 @@ export const TONE_CLASS = { gain: 'text-success', loss: 'text-destructive' } as 
 /** Cards em que subir é ruim (custo, devolução): a variação inverte o sentido da cor. */
 export const LOWER_IS_BETTER = new Set([
   'spend', 'cpa', 'fees', 'taxes', 'mediaTax', 'productCosts', 'expenses', 'refundRate', 'refundedRevenue',
-  'chargebackRate', 'cpc', 'cpm', 'costPerCheckout',
+  'chargebackRate', 'cpc', 'cpm', 'costPerCheckout', 'churnRate', 'churnValue', 'churnLogo',
 ]);
 
 export function variation(value: number | null, previous: number | null | undefined) {

@@ -422,6 +422,31 @@ describe('Taxa de aprovação', () => {
   });
 });
 
+describe('Assinaturas', () => {
+  const plan = { id: 'a', customer: 'a@x.com', productId: 'plano', spans: [{ from: Date.parse('2026-11-21T12:00:00Z'), until: Infinity, monthly: 25 }] };
+  const cardsWith = (subscriptions: typeof plan[] | null | undefined) => Object.fromEntries(buildSummary({
+    sales: [
+      sale({ amount: 25, metadata: { product_id: 'outro', wiapy_product_id: 'plano' } }),
+      sale({ id: 's2', order_external_id: 'o2', amount: 75 }),
+    ],
+    sessions: new Map(), checkouts, settings, exchangeRate: brl, media, expensesBRL: 0,
+    tracking: { sessions: 0, checkoutClicks: 0, matchedSales: 0 }, withCharts: false,
+    recurrence: { subscriptions, since: '2026-11-21', until: '2026-11-21', now: Date.parse('2026-11-21T20:00:00Z') },
+  }).cards.map(({ key, value }) => [key, value]));
+
+  it('cards de MRR e a parte do faturamento que vem de plano', () => {
+    expect(cardsWith([plan])).toMatchObject({
+      mrr: 25, mrrToday: 25, arr: 300, activeSubscribers: 1, newSubscribers: 1, churnRate: null, churnLogo: 0, churnValue: 0, recurrenceArpu: 25, planTakeRate: 0.25,
+    });
+  });
+
+  it('ficam sem valor quando não há fonte de assinaturas', () => {
+    for (const source of [null, undefined]) {
+      expect(cardsWith(source)).toMatchObject({ grossRevenue: 100, mrr: null, activeSubscribers: null, churnRate: null, planTakeRate: null });
+    }
+  });
+});
+
 describe('Resultado de todos os painéis', () => {
   it('aplica os impostos de origem, conta a mesma conta Meta uma vez e recalcula ROI', async () => {
     const service = Object.create(SummaryService.prototype) as SummaryService;

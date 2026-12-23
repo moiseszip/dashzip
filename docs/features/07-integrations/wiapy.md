@@ -23,6 +23,8 @@ o backend Nest (CommonJS, empacotado para a Vercel) não usa.
 |---|---|
 | `my_sales_list` | Vendas do período: `period: range`, `date_start`/`date_end`, `limit: 100`, `page`. Traz `date` (criação), `last_update`, `status`, `payment_method`, `sale_amount` (pago pelo cliente), `fee` (taxa Wiapy) e `received` (líquido). |
 | `my_sales_get` | Detalhe de uma venda: `origin` com as UTMs. Só Campanhas usa, para atribuir a anúncios. |
+| `subscriptions_list` | Todas as assinaturas da conta, para os cards de MRR e churn do Resultado. |
+| `subscriptions_get` | Preço, periodicidade e cobranças. Uma chamada por produto e uma por assinatura fora do "em dia". |
 | `wiapy_account` | Nome da conta, mostrado no card. |
 
 Nenhuma ferramenta que altera dados é chamada.
@@ -116,7 +118,8 @@ vendas da conta, inclusive as de coprodução e afiliação (`my_role`).
 A chave é o id da venda na Wiapy, que é o `external_id` do webhook
 (`payment.id`). A linha do webhook **manda**: sessão, UTMs, anúncio e produto
 continuam os dela. A da Wiapy só preenche campos vazios, inclusive a taxa
-(`metadata.payment_fee`), e avança o status quando a venda andou (pendente →
+(`metadata.payment_fee`), acrescenta o id do produto na Wiapy
+(`metadata.wiapy_product_id`, que liga a venda ao plano) e avança o status quando a venda andou (pendente →
 paga, paga → estornada/chargeback), mas nunca o faz voltar. As vendas que só
 a Wiapy conhece entram com id `wiapy-<id>` e
 `checkout_integration_id` = a integração Wiapy do painel. Assim usam as mesmas
@@ -148,6 +151,8 @@ continua não rastreada, sem atribuição inventada.
 | Período (painel + since + until + fuso) | 2 min se inclui hoje, 30 min se já fechou |
 | Falha da Wiapy | 30 s, para não esperar a Wiapy a cada recarga |
 | Origem de uma venda | 12 h |
+| Assinaturas do painel | 2 min |
+| Detalhe de uma assinatura | 12 h, ou até mudar o status ou a próxima cobrança |
 | Access token | até 1 min antes de vencer |
 
 Duas telas pedindo o mesmo período ao mesmo tempo fazem uma busca só. Conectar

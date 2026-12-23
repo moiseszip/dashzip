@@ -16,6 +16,8 @@ import {
 } from './summary-metrics';
 import { storedIds } from '../wiapy/wiapy-sales';
 import { WiapySalesService } from '../wiapy/wiapy-sales.service';
+import { WiapySubscriptionsService } from '../wiapy/wiapy-subscriptions.service';
+import type { Subscription } from './recurrence';
 
 export interface SummaryQuery {
   days?: number;
@@ -41,6 +43,13 @@ const NO_MEDIA: MediaInput = {
   spend: null, mediaTax: null, impressions: null, clicks: null, landingPageViews: null,
   initiateCheckouts: null, spendByHour: null, spendByDay: null,
 };
+
+/** Une as assinaturas dos painéis (dois painéis podem usar a mesma conta); basta um indisponível para a união também ficar. */
+function mergeSubscriptions(parts: (Subscription[] | null | undefined)[]): Subscription[] | null | undefined {
+  if (parts.some((part) => part === null)) return null;
+  const known = parts.filter((part): part is Subscription[] => !!part);
+  return known.length ? [...new Map(known.flat().map((s) => [s.id, s])).values()] : undefined;
+}
 
 function combineMedia(parts: MediaInput[]): MediaInput {
   const daily = new Map<string, number>();
@@ -74,6 +83,7 @@ export class SummaryService {
     private readonly graph: MetaGraphClient,
     private readonly timezones: WorkspaceTimezoneService,
     private readonly wiapySales: WiapySalesService,
+    private readonly wiapySubscriptions: WiapySubscriptionsService,
     private readonly cache: CacheService,
   ) {}
 
@@ -84,7 +94,10 @@ export class SummaryService {
       const media = query.checkoutOnly ? NO_MEDIA : await this.media(
         workspaceId, since, until, query.accountIds, panel.connections, panel.exchangeRate, panel.warnings, charts,
       );
-      return { ...panel, numbers: buildSummary({ ...panel, media, timeZone, withCharts: charts }) };
+      return { ...panel, numbers: buildSummary({
+        ...panel, media, timeZone, withCharts: charts,
+        recurrence: { subscriptions: panel.subscriptions, since, until, now: Date.now() },
+      }) };
     });
   }
 
@@ -110,7 +123,8 @@ export class SummaryService {
       since, until,
       previousPeriod: prev,
       currency: 'BRL' as const,
-      cards: current.numbers.cards.map((card) => (query.compare ? { ...card, previous: previousByKey.get(card.key) ?? null } : card)),
+      // MRR hoje é sempre o de hoje: não tem período anterior para comparar.
+      cards: current.numbers.cards.map((card) => (query.compare && card.key !== 'mrrToday' ? { ...card, previous: previousByKey.get(card.key) ?? null } : card)),
       charts: current.numbers.charts,
       catalog: { categories: CATEGORIES, cards: CARD_CATALOG, charts: CHART_CATALOG },
       filters: current.filters,
@@ -130,7 +144,7 @@ export class SummaryService {
     const db = this.supabase.getClient();
     const warnings: string[] = [];
     const checkoutOnly = query.checkoutOnly === true;
-    const [settings, checkoutsResult, live, expenses, connectionsResult] = await Promise.all([
+    const [settings, checkoutsResult, live, expenses, connectionsResult, subscriptions] = await Promise.all([
       this.finance.readSettings(workspaceId),
       db.from('checkout_integrations').select('id,platform,use_commission_value').eq('workspace_id', workspaceId),
       // Com a Wiapy conectada, o período vem dela (na hora) unido ao webhook.
@@ -138,10 +152,13 @@ export class SummaryService {
       checkoutOnly ? [] : this.finance.readExpenses(workspaceId),
       checkoutOnly ? { data: [], error: null } : db.from('facebook_connections').select('id,ad_account_id,account_name,account_currency,account_timezone,access_token')
         .eq('workspace_id', workspaceId).eq('is_active', true),
+      // Como o gasto, não segue o filtro de produto: o webhook e a assinatura usam nomes diferentes para o mesmo plano.
+      checkoutOnly || (query.platforms?.length && !query.platforms.includes('wiapy')) ? undefined : this.wiapySubscriptions.list(workspaceId),
     ]);
     if (checkoutsResult.error || connectionsResult.error) throw new InternalServerErrorException('Não foi possível carregar o painel.');
     const salesAll = live.rows;
     warnings.push(...live.warnings);
+    if (subscriptions === null) warnings.push('Assinaturas da Wiapy indisponíveis agora: MRR, churn e assinantes ficam sem valor até a próxima atualização.');
     const checkouts = (checkoutsResult.data ?? []) as FinanceCheckout[];
     const platformOf = new Map(checkouts.map((c) => [c.id, c.platform]));
 
@@ -183,7 +200,7 @@ export class SummaryService {
       products: [...new Set(salesAll.map((s) => s.product_name?.trim()).filter((p): p is string => !!p))].sort((a, b) => a.localeCompare(b)),
       platforms: [...new Set(checkouts.map((c) => c.platform))].sort(),
     };
-    return { sales, sessions, checkouts, settings, exchangeRate, expensesBRL, tracking, connections, warnings, filters, salesSource: live.source };
+    return { sales, sessions, checkouts, settings, exchangeRate, expensesBRL, tracking, connections, warnings, filters, subscriptions, salesSource: live.source };
   }
 
   private async computeAll(
@@ -233,6 +250,7 @@ export class SummaryService {
         checkoutClicks: trackingTotal('checkoutClicks'),
         matchedSales: trackingTotal('matchedSales'),
       },
+      recurrence: { subscriptions: mergeSubscriptions(inputs.map((p) => p.subscriptions)), since, until, now: Date.now() },
       exchangeRate,
       timeZone,
       withCharts,

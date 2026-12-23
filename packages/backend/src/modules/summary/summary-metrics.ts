@@ -1,6 +1,7 @@
 import { OriginSignals, salesOrigin } from './sales-origin';
 import { BRAZIL_STATES, countryCode, countryName, normalizeCountry, normalizeState } from './geo';
 import { DEFAULT_TIMEZONE, dayInTimezone, hourInTimezone, weekdayInTimezone } from '../../shared/helpers/timezone';
+import { RecurrenceInput, recurrenceMetrics } from './recurrence';
 import {
   dashboardFinance, ExchangeRate, FinanceCheckout, FinanceSale, FinanceSettings, normalizePaymentMethod, roundMoney, salesTotals,
 } from '../finance/finance-totals';
@@ -64,6 +65,7 @@ export interface SummaryInput {
   media: MediaInput;
   expensesBRL: number;
   tracking: TrackingInput;
+  recurrence?: RecurrenceInput;
   withCharts?: boolean;
   /** Fuso do painel: dia, hora e dia da semana de cada pedido. Padrão São Paulo. */
   timeZone?: string;
@@ -108,6 +110,16 @@ export const CARD_CATALOG: { key: string; label: string; unit: Unit; category: s
   { key: 'checkoutClicks', label: 'Cliques no checkout', unit: 'int', category: 'tracking', hint: 'Número de sessões rastreadas com pelo menos um clique no checkout.' },
   { key: 'checkoutClickRate', label: 'Sessões com clique no checkout', unit: 'pct', category: 'tracking', hint: 'Percentual de sessões com clique. Sessões com clique no checkout ÷ sessões rastreadas × 100.' },
   { key: 'sessionConversion', label: 'Conversão da sessão', unit: 'pct', category: 'tracking', hint: 'Vendas aprovadas vinculadas a sessões por 100 sessões rastreadas. Vendas vinculadas ÷ sessões × 100.' },
+  { key: 'mrr', label: 'MRR total', unit: 'BRL', category: 'recurrence', hint: 'Receita recorrente mensal da base no fim do período (agora, se ele inclui hoje). Soma do valor mensal das assinaturas pagas: anual ÷ 12, trimestral ÷ 3. Antes das taxas.' },
+  { key: 'mrrToday', label: 'MRR hoje', unit: 'BRL', category: 'recurrence', hint: 'MRR novo: valor mensal das assinaturas que começaram hoje. Não muda com o período escolhido.' },
+  { key: 'arr', label: 'ARR', unit: 'BRL', category: 'recurrence', hint: 'Receita recorrente anual projetada. MRR total × 12.' },
+  { key: 'activeSubscribers', label: 'Assinantes ativos', unit: 'int', category: 'recurrence', hint: 'Clientes únicos com assinatura paga no fim do período. Pix gerado e não pago não conta.' },
+  { key: 'newSubscribers', label: 'Novos assinantes', unit: 'int', category: 'recurrence', hint: 'Clientes que pagaram a primeira assinatura no período.' },
+  { key: 'churnRate', label: 'Churn rate', unit: 'pct', category: 'recurrence', hint: 'Percentual de assinantes perdidos. Churn logo ÷ assinantes no início do período × 100. Use 30 dias ou o mês para ler o churn mensal.' },
+  { key: 'churnValue', label: 'Churn value', unit: 'BRL', category: 'recurrence', hint: 'MRR perdido no período com quem deixou de pagar ou baixou de plano.' },
+  { key: 'churnLogo', label: 'Churn logo', unit: 'int', category: 'recurrence', hint: 'Número de assinantes perdidos: estavam pagos no início do período e não estão no fim.' },
+  { key: 'recurrenceArpu', label: 'ARPU de assinatura', unit: 'BRL', category: 'recurrence', hint: 'Receita mensal média por assinante. MRR total ÷ assinantes ativos.' },
+  { key: 'planTakeRate', label: 'Receita de assinaturas', unit: 'pct', category: 'recurrence', hint: 'Parte do faturamento que vem de assinatura. Bruto aprovado de produtos com assinatura ÷ faturamento bruto × 100.' },
 ];
 
 export const CHART_CATALOG: { key: string; label: string; category: string; hint: string }[] = [
@@ -132,6 +144,7 @@ export const CHART_CATALOG: { key: string; label: string; category: string; hint
 export const CATEGORIES = [
   { key: 'general', title: 'Geral' },
   { key: 'sales', title: 'Vendas' },
+  { key: 'recurrence', title: 'Assinaturas' },
   { key: 'costs', title: 'Impostos, taxas e despesas' },
   { key: 'media', title: 'Mídia' },
   { key: 'tracking', title: 'Rastreio' },
@@ -252,9 +265,9 @@ function uniqueBuyers(orders: Order[]) {
   return buyers.size;
 }
 
-function orderAmountBRL(order: Order, rate: ExchangeRate, timeZone: string): number | null {
+function orderAmountBRL(order: Order, rate: ExchangeRate, timeZone: string, lines = order.lines): number | null {
   let sum = 0;
-  for (const line of order.lines) {
+  for (const line of lines) {
     const currency = line.currency?.toUpperCase().match(/^[A-Z]{3}$/)?.[0] ?? 'BRL';
     const value = rate(currency, dayOf(order.first.sold_at, timeZone));
     if (value === null) return null;
@@ -353,6 +366,17 @@ export function buildSummary(input: SummaryInput | (Omit<SummaryInput, 'checkout
   const { beforeMedia, profit, roi, margin } = dashboardFinance(net, totals.taxesBRL, totals.productCostsBRL, spend, mediaTax);
   const salesCount = totals.approvedOrders;
 
+  const recurrence = input.recurrence ? recurrenceMetrics(input.recurrence, timeZone) : null;
+  const plans = new Set(input.recurrence?.subscriptions?.map((s) => s.productId));
+  const isPlan = ({ metadata }: SummarySale) => {
+    const id = metadata?.wiapy_product_id ?? metadata?.product_id;
+    return typeof id === 'string' && plans.has(id);
+  };
+  const planRevenue = recurrence ? approvedOrders.reduce<number | null>((sum, order) => {
+    const value = orderAmountBRL(order, rate, timeZone, order.lines.filter(isPlan));
+    return sum === null || value === null ? null : sum + value;
+  }, 0) : null;
+
   const values: Record<string, number | null> = {
     grossRevenue: money(gross),
     netRevenue: money(net),
@@ -387,6 +411,16 @@ export function buildSummary(input: SummaryInput | (Omit<SummaryInput, 'checkout
     checkoutClicks: tracking.checkoutClicks,
     checkoutClickRate: ratio(tracking.checkoutClicks, tracking.sessions),
     sessionConversion: ratio(tracking.matchedSales, tracking.sessions),
+    mrr: money(recurrence?.mrr ?? null),
+    mrrToday: money(recurrence?.mrrToday ?? null),
+    arr: money(recurrence?.arr ?? null),
+    activeSubscribers: recurrence?.activeSubscribers ?? null,
+    newSubscribers: recurrence?.newSubscribers ?? null,
+    churnRate: recurrence?.churnRate ?? null,
+    churnValue: money(recurrence?.churnValue ?? null),
+    churnLogo: recurrence?.churnLogo ?? null,
+    recurrenceArpu: money(recurrence?.recurrenceArpu ?? null),
+    planTakeRate: ratio(planRevenue, gross),
   };
   const cards = CARD_CATALOG.map(({ key, label, unit }) => ({ key, label, unit, value: values[key] ?? null }));
 

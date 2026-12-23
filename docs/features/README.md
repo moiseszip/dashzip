@@ -66,6 +66,7 @@ Cada documento segue o [template padrao](TEMPLATE.md). Consulte o [glossario](GL
 | [Campanhas Meta](22-campaigns/campaigns.md) | Conta, campanha, conjunto e anuncio com as vendas do painel atribuidas pela UTM; pausar, ativar e orcamento |
 | [Taxas e despesas](23-fees-expenses/fees-expenses.md) | Impostos e taxas por meio de pagamento, custo sobre midia, custo de produto e despesas |
 | [Resumo](24-summary/summary.md) | Cards e graficos da operacao com layout personalizavel; preferencias de tela |
+| [Assinaturas por checkout](33-subscriptions/subscriptions.md) | MRR, churn e assinantes: formato comum, regra de cada checkout e como incluir um novo |
 | [Regras automaticas](25-rules/rules.md) | Pausar, ativar e ajustar orcamento por condicao, com simulacao, historico e agendamento pelo pg_cron |
 | [Acompanhamento de testes](26-tests/tests.md) | Campanha x dia com lucro, ofertas pelo codigo no nome, ultima mudanca e saude do checkout |
 | [Hotjar](27-hotjar/hotjar.md) | Comportamento por pagina: mapa de cliques e de rolagem, retencao da pagina (rolagem, abandono, tempo), funil do quiz e retencao da VSL ([detalhe da VSL](27-hotjar/vsl.md)) |

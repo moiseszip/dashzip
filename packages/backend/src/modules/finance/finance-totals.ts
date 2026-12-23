@@ -120,6 +120,9 @@ export interface FinanceSale {
     gross_amount?: number;
     payment_fee?: number;
     amount_is_net?: boolean;
+    product_id?: string | null;
+    /** Id do produto na Wiapy, posto na união com o webhook: liga a venda ao plano de assinatura. */
+    wiapy_product_id?: string;
   } | null;
 }
 

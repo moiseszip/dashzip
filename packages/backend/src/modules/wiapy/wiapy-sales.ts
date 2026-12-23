@@ -233,6 +233,11 @@ export function mergeSales<T extends { id: string; external_id: string | null; o
     if ('metadata' in row && fee !== undefined && (metadata?.payment_fee === undefined || metadata?.payment_fee === null)) {
       filled.metadata = { ...(metadata ?? {}), payment_fee: fee };
     }
+    // O webhook traz outro id e outro nome para o plano; o da Wiapy é o mesmo da assinatura.
+    const productId = (match.metadata as { product_id?: string | null } | null)?.product_id;
+    if ('metadata' in row && productId && row.external_id === match.external_id) {
+      filled.metadata = { ...((filled.metadata as Record<string, unknown> | null) ?? {}), wiapy_product_id: productId };
+    }
     if ((STATUS_RANK[match.status ?? ''] ?? -1) > (STATUS_RANK[row.status ?? ''] ?? -1)) filled.status = match.status;
     return filled as T;
   });
