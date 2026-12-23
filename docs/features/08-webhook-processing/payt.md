@@ -9,7 +9,7 @@ Processar notificacoes de vendas da plataforma PayT, utilizando validacao dupla 
 | Fonte | Campo |
 |-------|-------|
 | Headers genericos | `x-webhook-token`, `x-api-token`, `authorization-token` |
-| Body | `payload.token` |
+| Body | `payload.integration_key` (a chave única da PayT) ou `payload.token` |
 | Query param | `?token=` ou `?key=` |
 
 O token e comparado com `webhook_secret` na tabela `checkout_integrations` onde `platform = 'payt'` e `is_active = true`.
@@ -24,6 +24,7 @@ PayT usa uma combinacao de **status do pedido** e **status do pagamento**:
 |-----------------|------|
 | `paid` | Criar venda com status `approved` |
 | `billed` | Criar venda com status `approved` |
+| `subscription_renewed`, com pagamento `paid` | Criar venda da renovação |
 
 ### Status do pagamento (reembolso)
 
@@ -142,3 +143,7 @@ Respostas:
 - `200` - Webhook processado (criado, atualizado ou ignorado)
 - `401` - Token invalido ou integracao nao encontrada
 - `500` - Erro interno
+
+## Assinatura
+
+`status: subscription_renewed` com `payment_status: paid` cria a venda da renovação, sem Purchase para a Meta. [Assinaturas por checkout](../33-subscriptions/subscriptions.md#payt).

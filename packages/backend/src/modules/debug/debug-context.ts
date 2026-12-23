@@ -74,7 +74,7 @@ export interface DebugTraceData {
 /** Headers que nunca vão para o painel, nem mascarados. */
 const HIDDEN_HEADERS = new Set(['cookie', 'authorization', 'proxy-authorization']);
 /** Chaves de query/corpo cujo valor é segredo: mostra só o começo. */
-const SECRET_KEYS = /^(token|access_token|signature|hottok|secret|webhook_?secret|x-hotmart-hottok|api_key|apikey)$/i;
+const SECRET_KEYS = /^(token|access_token|signature|hottok|secret|webhook_?secret|x-hotmart-hottok|api_key|apikey|api_token|integration_key|chave_unica)$/i;
 
 export function mask(value: unknown): unknown {
   if (typeof value !== 'string' || value.length === 0) return value;

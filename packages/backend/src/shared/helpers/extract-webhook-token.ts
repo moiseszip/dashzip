@@ -43,9 +43,25 @@ export function extractWebhookToken(
       // "event" e "data". Sem este case o webhook era recusado com 401.
       if (payload?.secret) return payload.secret;
       break;
+    case 'payt':
+      // A chave única do postback vem no corpo, em integration_key.
+      if (payload?.integration_key) return payload.integration_key;
+      break;
+    case 'ggcheckout': {
+      // O Secret cadastrado chega em x-secret e em Authorization: Bearer.
+      if (req.headers['x-secret']) return req.headers['x-secret'] as string;
+      const bearer = /^Bearer (.+)$/i.exec(String(req.headers['authorization'] ?? ''));
+      if (bearer) return bearer[1];
+      break;
+    }
+    case 'asaas':
+      if (req.headers['asaas-access-token']) return req.headers['asaas-access-token'] as string;
+      break;
     case 'monetizze':
       if (req.headers['x-monetizze-token']) return req.headers['x-monetizze-token'] as string;
       if (req.headers['monetizze-token']) return req.headers['monetizze-token'] as string;
+      // A documentação manda conferir a Chave Única no corpo do postback.
+      if (payload?.chave_unica) return payload.chave_unica;
       break;
   }
 

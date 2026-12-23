@@ -45,6 +45,17 @@ export interface RecurrenceMetrics {
   recurrenceArpu: number | null;
 }
 
+/** Renovação paga com até 5 dias de atraso continua a mesma assinatura. */
+const RENEWAL_TOLERANCE_MS = 5 * 86_400_000;
+
+/** Cobranças pagas, em ordem → trechos pagos. A renovação emenda no trecho anterior. */
+export function paidSpans(charges: { at: number; ends: number; monthly: number }[]): PaidSpan[] {
+  return charges.map(({ at, ends, monthly }, index) => {
+    const next = charges[index + 1]?.at;
+    return { from: at, until: next !== undefined && next <= ends + RENEWAL_TOLERANCE_MS ? next : ends, monthly };
+  });
+}
+
 /** MRR de cada assinante com assinatura paga no instante `at`. */
 function baseAt(subscriptions: Subscription[], at: number): Map<string, number> {
   const base = new Map<string, number>();

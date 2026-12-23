@@ -54,7 +54,7 @@ export class PaytProcessor {
       .trim();
 
     let status: 'approved' | 'refunded' | null = null;
-    if (APPROVED_ORDER_STATUSES.has(orderStatus)) {
+    if (APPROVED_ORDER_STATUSES.has(orderStatus) || (orderStatus === 'subscription_renewed' && paymentStatus === 'paid')) {
       status = 'approved';
     } else if (REFUNDED_PAYMENT_STATUSES.has(paymentStatus)) {
       status = 'refunded';

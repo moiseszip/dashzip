@@ -85,3 +85,7 @@ Nao ha deteccao explicita de eventos de teste.
 ```
 POST /api/webhooks/hubla
 ```
+
+## Modo de envio
+
+Sem `offers[].amountCents` (modo de compatibilidade), a venda é uma linha só, com o total da fatura, e o aviso por produto (`parentInvoiceId`) é ignorado. [Assinaturas por checkout](../33-subscriptions/subscriptions.md#hubla).

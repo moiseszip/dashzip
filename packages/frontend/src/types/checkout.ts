@@ -1,5 +1,5 @@
 export type CheckoutPlatform = 'hotmart' | 'kiwify' | 'kirvano' | 'guru' | 'perfectpay' | 'ticto' | 'payt' | 'cakto' | 'hubla' | 'cartpanda' | 'ggcheckout' | 'lastlink' | 'eduzz' | 'mundpay' | 'monetizze' | 'greenn'
-  | 'wiven' | 'frendz' | 'herospark' | 'kavoo' | 'pagtrust' | 'assiny' | 'yampi' | 'wiapy' | 'doppus' | 'abacatepay';
+  | 'wiven' | 'frendz' | 'herospark' | 'kavoo' | 'pagtrust' | 'assiny' | 'yampi' | 'wiapy' | 'doppus' | 'abacatepay' | 'asaas';
 
 export interface CheckoutIntegration {
   id: string;
@@ -151,7 +151,7 @@ export const CHECKOUT_PLATFORMS: Record<CheckoutPlatform, CheckoutPlatformConfig
       '4. Tipo: selecione "PayT V1"',
       '5. Cole a URL do webhook abaixo (sem parâmetros)',
       '6. Copie o token gerado pela PayT e cole no campo abaixo',
-      '7. Eventos: marque "Finalizada/Aprovada", "Cancelada - Reembolsada" e "Cancelada - Chargeback"',
+      '7. Eventos: marque "Finalizada/Aprovada", "Assinatura Renovada", "Cancelada - Reembolsada" e "Cancelada - Chargeback"',
       '8. Clique em "Testar Url" para validar',
       '💡 Para rastrear vendas do Facebook Ads, adicione ao link de checkout: ?utm_content={{ad.id}}',
     ],
@@ -170,7 +170,7 @@ export const CHECKOUT_PLATFORMS: Record<CheckoutPlatform, CheckoutPlatformConfig
       '4. Cole a URL do webhook abaixo (sem parâmetros)',
       '5. Copie o token gerado pela Cakto e cole no campo abaixo',
       '6. Selecione os produtos desejados (ou todos)',
-      '7. Eventos: marque "Compra aprovada", "Reembolso" e "Chargeback"',
+      '7. Eventos: marque "Compra aprovada", "Assinatura renovada", "Reembolso" e "Chargeback"',
       '8. Salve o webhook',
       '💡 Para rastrear vendas do Facebook Ads, adicione ao link de checkout: ?utm_content={{ad.id}}',
     ],
@@ -190,7 +190,7 @@ export const CHECKOUT_PLATFORMS: Record<CheckoutPlatform, CheckoutPlatformConfig
       '5. Em URL, cole a URL do webhook abaixo (sem parâmetros)',
       '6. Em produtos, selecione todos',
       '7. Em ofertas, selecione todas',
-      '8. Em Eventos, selecione: "Acesso concedido (v2)" e "Acesso removido (v2)"',
+      '8. Em Eventos, selecione: "Pagamento da fatura realizado" (vale para a compra e para cada renovação) e a solicitação de reembolso aceita',
       '9. Clique em "Criar regra"',
       '10. Abra a aba "Autenticação", copie o Token do webhook e cole no campo abaixo',
       '💡 Para rastrear vendas do Facebook Ads, adicione ao link de checkout: ?utm_content={{ad.id}}',
@@ -233,7 +233,7 @@ export const CHECKOUT_PLATFORMS: Record<CheckoutPlatform, CheckoutPlatformConfig
       '4. No campo "URL da integração", cole a URL do webhook abaixo (sem parâmetros)',
       '5. Aqui no painel, clique em "Gerar token" para criar um Secret aleatório, depois cole o MESMO valor no campo "Secret (opcional)" da GG Checkout',
       '6. Em "Produtos", selecione os produtos que deseja rastrear',
-      '7. Em "Eventos", marque: "Pix Paid", "Card Paid", "Pix Refunded", "Card Refunded"',
+      '7. Em "Eventos", marque: "Pix Paid", "Card Paid", "Pix Refunded", "Card Refunded" e, se vender assinatura, "Subscription Renewed"',
       '8. Clique em "Criar" para salvar o webhook na GG Checkout',
       '💡 Para rastrear vendas do Facebook Ads, adicione ao link de checkout: ?utm_content={{ad.id}}',
     ],
@@ -320,7 +320,7 @@ export const CHECKOUT_PLATFORMS: Record<CheckoutPlatform, CheckoutPlatformConfig
       '4. Em "URL", cole a URL do webhook abaixo (sem parâmetros)',
       '5. Salve o postback na Monetizze',
       '6. Copie a "Chave Única" exibida e cole no campo abaixo',
-      '7. Eventos processados automaticamente: "Aprovada", "Completa", "Cancelada", "Devolvida (Reembolso)" e eventos de assinatura (102/103)',
+      '7. Eventos processados automaticamente: "Aprovada", "Completa", "Cancelada", "Devolvida (Reembolso)" e "Assinatura - Ativa" (cada parcela paga)',
       '💡 Para rastrear vendas do Facebook Ads, adicione ao link de checkout: ?utm_content={{ad.id}}',
     ],
   },
@@ -487,7 +487,7 @@ export const CHECKOUT_PLATFORMS: Record<CheckoutPlatform, CheckoutPlatformConfig
   },
   abacatepay: {
     name: 'AbacatePay',
-    description: 'Primeiro pagamento de assinaturas',
+    description: 'Assinaturas e cobranças no Pix e no cartão',
     color: 'bg-foreground/15',
     webhookPath: 'webhook-abacatepay',
     tokenLabel: 'Segredo do webhook',
@@ -496,8 +496,25 @@ export const CHECKOUT_PLATFORMS: Record<CheckoutPlatform, CheckoutPlatformConfig
     instructions: [
       'Gere um segredo do webhook e salve a integração.',
       'Na AbacatePay, crie um webhook v2 com a URL deste painel e o mesmo segredo.',
-      'Selecione o evento subscription.completed.',
+      'Selecione os eventos subscription.completed e subscription.renewed.',
       'Mantenha o webhook do hub que libera o acesso do assinante.',
+    ],
+  },
+  asaas: {
+    name: 'Asaas',
+    description: 'Cobranças e assinaturas por Pix, boleto e cartão',
+    color: 'bg-foreground/15',
+    webhookPath: 'webhook-asaas',
+    tokenLabel: 'Token de autenticação',
+    tokenHelp: 'Use o botão "Gerar token" e cole o mesmo valor no campo "Token de autenticação" do webhook no Asaas. Não use a chave de API.',
+    supportsGeneratedToken: true,
+    instructions: [
+      '1. No Asaas, abra Integrações > Webhooks e crie um webhook',
+      '2. Em URL, cole a URL do webhook abaixo (sem parâmetros)',
+      '3. Aqui no painel, clique em "Gerar token" e cole o mesmo valor em "Token de autenticação"',
+      '4. Eventos de cobrança: PAYMENT_CONFIRMED, PAYMENT_RECEIVED, PAYMENT_REFUNDED e PAYMENT_CHARGEBACK_REQUESTED',
+      '5. O Asaas não envia nome nem e-mail do cliente no webhook: a venda entra só com valor, meio de pagamento e descrição',
+      '6. Para ligar a venda ao anúncio, crie a cobrança com o código da visita (stl_...) em externalReference',
     ],
   },
   wiapy: {

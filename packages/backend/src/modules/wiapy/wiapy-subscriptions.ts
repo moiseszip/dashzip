@@ -1,4 +1,4 @@
-import type { PaidSpan, Subscription } from '../summary/recurrence';
+import { PaidSpan, paidSpans, Subscription } from '../summary/recurrence';
 
 /**
  * Assinaturas da Wiapy (subscriptions_list / subscriptions_get) → trechos pagos.
@@ -7,8 +7,6 @@ import type { PaidSpan, Subscription } from '../summary/recurrence';
  */
 
 const DAY_MS = 86_400_000;
-/** Renovação paga com até 5 dias de atraso continua a mesma assinatura. */
-export const RENEWAL_TOLERANCE_MS = 5 * DAY_MS;
 
 /** Item de subscriptions_list. */
 export interface WiapySubscriptionRow {
@@ -95,12 +93,9 @@ export function toSubscription(row: WiapySubscriptionRow, detail: WiapySubscript
   } else {
     const paid = detail.charges.filter((c) => c.status === 'paid')
       .map((c) => ({ at: Date.parse(c.date), amount: c.amount })).sort((a, b) => a.at - b.at);
-    spans = paid.map(({ at, amount }, index) => {
-      const ends = at + days * DAY_MS;
-      const next = paid[index + 1]?.at;
-      const renewed = next !== undefined && next <= ends + RENEWAL_TOLERANCE_MS;
-      return { from: at, until: renewed ? next : ends, monthly: index === 0 ? monthlyFirst(amount) : amount / months };
-    });
+    spans = paidSpans(paid.map(({ at, amount }, index) => ({
+      at, ends: at + days * DAY_MS, monthly: index === 0 ? monthlyFirst(amount) : amount / months,
+    })));
   }
   return {
     id: row.id,

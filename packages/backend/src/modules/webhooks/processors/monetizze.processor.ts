@@ -9,9 +9,12 @@ import { describePayload } from '../../../shared/helpers/log-safe';
  *   1=AwaitingPayment, 2=Approved, 3=Canceled, 4=Refunded, 5=Blocked, 6=Completa
  *   101=SubscriptionActive, 102=SubscriptionInadimplente,
  *   103=SubscriptionCanceled, 104=SubscriptionAwaitingPayment
+ *
+ * 102 e 103 não devolvem dinheiro: a parcela já paga continua no faturamento, e
+ * a assinatura sai da base no fim do período pago.
  */
 const APPROVED_CODES = new Set([2, 6, 101]);
-const REFUNDED_CODES = new Set([3, 4, 102, 103]);
+const REFUNDED_CODES = new Set([3, 4]);
 const ACCEPTED_CODES = new Set([...APPROVED_CODES, ...REFUNDED_CODES]);
 
 @Injectable()

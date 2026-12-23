@@ -302,6 +302,12 @@ export class HublaProcessor {
       return { status: 200, body: { success: true, action: 'refunded', status } };
     }
 
+    // Ainda no modo de compatibilidade, cada produto gera tambem um aviso com uma
+    // fatura fabricada (<fatura>-offer-<n>). O valor dela ja esta no total.
+    if (invoice.parentInvoiceId && !items.some((item) => item.amount > 0)) {
+      return { status: 200, body: { success: true, ignored: true, reason: 'Aviso por produto: a venda chega no aviso da fatura' } };
+    }
+
     // Uma linha por produto: o principal e cada order bump.
     //
     // O pedido continua sendo um — todas as linhas repetem order_external_id, e
@@ -310,8 +316,10 @@ export class HublaProcessor {
     // separados sem nenhum tratamento especial: eles leem linhas.
     //
     // Compra sem quebra detalhada cai no caminho de sempre, com uma linha so.
+    // No modo de compatibilidade a Hubla nao manda o valor por produto: ai a
+    // venda e uma linha so, com o total da fatura.
     const linhas =
-      items.length > 0
+      items.some((item) => item.amount > 0)
         ? items.map((item, indice) => ({
             ...saleData,
             // Deterministico, para o reenvio do webhook atualizar em vez de

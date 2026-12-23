@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { SupabaseService } from '../../../shared/services/supabase.service';
 import { WebhooksService } from '../webhooks.service';
 import { SalesService } from '../../sales/sales.service';
+import { parseMoney } from './generic/checkout-parser';
 import { describePayload } from '../../../shared/helpers/log-safe';
 
 @Injectable()
@@ -56,20 +57,36 @@ export class KirvanoProcessor {
     const userId = integration.user_id;
     const workspaceId = integration.workspace_id;
 
+    // Cancelada, atrasada e expirada repetem o sale_id da compra, que continua paga.
+    const event = String(body.event || '').toUpperCase();
+    const isRenewal = event === 'SUBSCRIPTION_RENEWED';
+    if (event.startsWith('SUBSCRIPTION_') && !isRenewal) {
+      await supabaseAdmin
+        .from('checkout_integrations')
+        .update({ last_webhook_at: new Date().toISOString() })
+        .eq('id', integration.id);
+      return { status: 200, body: { success: true, ignored: true, reason: `Evento "${event}" não altera a venda` } };
+    }
+
     const sale = body.sale || body.data?.sale || body;
     const customer =
       body.customer || body.data?.customer || sale.customer || {};
-    const product = body.product || body.data?.product || sale.product || {};
+    const product = body.product || body.data?.product || sale.product || body.products?.[0] || {};
     const tracking =
-      body.tracking || body.data?.tracking || sale.tracking || {};
+      body.tracking || body.data?.tracking || sale.tracking || body.utm || {};
 
-    const externalId =
+    const originalId =
       sale.transaction_id ||
       sale.sale_id ||
       sale.id ||
       body.transaction_id ||
       null;
     const saleStatus = sale.status || body.status || 'pending';
+
+    // A renovação não vira venda nova na Kirvano: a data separa uma cobrança da outra.
+    const externalId = originalId && isRenewal
+      ? `${originalId}:${String(body.payment?.finished_at || body.created_at || new Date().toISOString()).slice(0, 10)}`
+      : originalId;
 
     if (!externalId) {
       return { status: 400, body: { error: 'Missing transaction_id' } };
@@ -128,7 +145,7 @@ export class KirvanoProcessor {
       return { status: 200, body: { success: true, action: 'skipped', reason: 'No matching approved sale for refund' } };
     }
 
-    const grossAmount = sale.amount || sale.value || body.amount || 0;
+    const grossAmount = sale.amount || sale.value || body.amount || parseMoney(body.total_price, false) || 0;
     const commissionValue = Number(body.commission || body.fiscal?.commission || 0);
     const amount = integration.use_commission_value && commissionValue > 0
       ? commissionValue
@@ -142,7 +159,7 @@ export class KirvanoProcessor {
     const customerCity = this.webhooksService.normalizeCity(address.city);
     const customerCountry = address.country || 'BR';
 
-    const customerPhone = customer.phone || null;
+    const customerPhone = customer.phone || customer.phone_number || null;
     if (!customerState && customerPhone) {
       customerState = this.webhooksService.getStateFromPhone(customerPhone);
     }

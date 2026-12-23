@@ -7,6 +7,7 @@ Webhook em `/api/webhooks/abacatepay`. O segredo da integração chega em `X-Web
 | Evento | Efeito |
 | --- | --- |
 | `subscription.completed` | Venda aprovada da primeira cobrança. Exige `externalId` no formato `<produto>-<monthly\|annual>-<uuid>`. |
+| `subscription.renewed` | Venda aprovada da renovação, com o mesmo formato de `externalId` e o id em `data.payment.id`. Não manda Purchase para a Meta. |
 | `transparent.completed` | Venda aprovada de Pix ou cartão avulso do checkout transparente. |
 | `transparent.refunded` | Marca a mesma venda como reembolsada. |
 

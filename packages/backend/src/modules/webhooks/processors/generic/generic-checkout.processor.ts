@@ -111,6 +111,7 @@ export class GenericCheckoutProcessor {
       workspace_id: integration.workspace_id,
       checkout_integration_id: integration.id,
       external_id: parsed.externalId,
+      ...(parsed.orderId ? { order_external_id: parsed.orderId } : {}),
       amount,
       currency: parsed.currency,
       product_name: parsed.productName,

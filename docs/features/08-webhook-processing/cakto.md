@@ -20,6 +20,7 @@ Cakto envia o tipo de notificacao no campo `event`:
 | Evento Cakto | Acao |
 |-------------|------|
 | `purchase_approved` | Criar venda com status `approved` |
+| `subscription_renewed` | Criar venda da renovação (`approved`), sem Purchase para a Meta |
 | `refund` | Criar venda com status `refunded` |
 | `chargeback` | Criar venda com status `refunded` |
 
@@ -29,7 +30,7 @@ Eventos fora desta lista sao ignorados com `200 OK`.
 
 | Evento Cakto | Status Interno |
 |-------------|---------------|
-| `purchase_approved` | `approved` |
+| `purchase_approved`, `subscription_renewed` | `approved` |
 | `refund` | `refunded` |
 | `chargeback` | `refunded` |
 

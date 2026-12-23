@@ -128,3 +128,7 @@ Respostas:
 O processamento real ocorre na funcao `process-webhook-queue`, que pode gerar os seguintes resultados:
 - `completed` - Venda processada com sucesso
 - `failed` - Esgotou tentativas (3x) sem sucesso
+
+## Outros webhooks
+
+Só `webhook_type: transaction` é processado. Os de assinatura e de e-ticket são ignorados. [Assinaturas por checkout](../33-subscriptions/subscriptions.md#guru).

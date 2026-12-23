@@ -4,7 +4,7 @@
 `POST /api/webhooks/monetizze`
 
 ## Autenticação
-Header `x-monetizze-token` (ou `monetizze-token`) com a "Chave Única" exibida pela Monetizze após salvar o postback.
+`chave_unica` no corpo do postback, ou header `x-monetizze-token` (ou `monetizze-token`), com a "Chave Única" exibida pela Monetizze após salvar o postback.
 
 ## Eventos processados (códigos de status)
 Monetizze usa códigos numéricos (`codigo_status` ou `postback_evento`):
@@ -16,8 +16,8 @@ Monetizze usa códigos numéricos (`codigo_status` ou `postback_evento`):
 | 101 | Assinatura Ativa | approved |
 | 3 | Cancelada | refunded |
 | 4 | Devolvida (Reembolso) | refunded |
-| 102 | Assinatura Inadimplente | refunded |
-| 103 | Assinatura Cancelada | refunded |
+| 102 | Assinatura Inadimplente | ignorado: a parcela já paga continua no faturamento |
+| 103 | Assinatura Cancelada | ignorado, pelo mesmo motivo |
 
 Outros códigos (1, 5, 104, etc.) são respondidos com 200 + `ignored=true`.
 

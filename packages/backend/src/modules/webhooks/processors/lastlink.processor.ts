@@ -4,6 +4,10 @@ import { WebhooksService } from '../webhooks.service';
 import { SalesService } from '../../sales/sales.service';
 import { describePayload } from '../../../shared/helpers/log-safe';
 
+/** Eventos do formato atual ({ Id, Event, IsTest, Data }). Os demais não mexem em dinheiro. */
+const APPROVED_EVENTS = new Set(['purchase_order_confirmed', 'recurrent_payment']);
+const REFUNDED_EVENTS = new Set(['payment_refund', 'payment_chargeback']);
+
 @Injectable()
 export class LastLinkProcessor {
   private readonly logger = new Logger(LastLinkProcessor.name);
@@ -18,7 +22,9 @@ export class LastLinkProcessor {
     body: any,
     authToken: string | null,
   ): Promise<{ status: number; body: any }> {
-    const payload = body;
+    // No formato atual os objetos vêm em `Data`; no antigo, na raiz e sem `Event`.
+    const event = body?.Data ? String(body.Event || '').toLowerCase() : null;
+    const payload = body?.Data ? { ...body.Data, IsTest: body.IsTest } : body;
 
     this.logger.log(
       'Webhook LastLink received: ' +
@@ -36,10 +42,18 @@ export class LastLinkProcessor {
       };
     }
 
-    // Detect event type from payload structure
-    const isRefund =
-      (payload.Action || '').toLowerCase() === 'remove' ||
-      (payload.action || '').toLowerCase() === 'remove';
+    if (event !== null && !APPROVED_EVENTS.has(event) && !REFUNDED_EVENTS.has(event)) {
+      return {
+        status: 200,
+        body: { success: true, ignored: true, reason: `Evento "${body.Event}" não processado` },
+      };
+    }
+
+    // Sem o nome do evento (formato antigo), a estrutura diz o que é.
+    const isRefund = event !== null
+      ? REFUNDED_EVENTS.has(event)
+      : (payload.Action || '').toLowerCase() === 'remove' ||
+        (payload.action || '').toLowerCase() === 'remove';
     const isPurchase = !!payload.Purchase;
 
     if (!isPurchase && !isRefund) {
@@ -86,6 +100,10 @@ export class LastLinkProcessor {
     const userId = integration.user_id;
     const integrationId = integration.id;
     const workspaceId = integration.workspace_id;
+
+    if (event !== null && isRefund) {
+      return this.refundPayment(supabaseAdmin, payload, userId, integrationId);
+    }
 
     if (isRefund) {
       return this.processRefund(
@@ -205,6 +223,40 @@ export class LastLinkProcessor {
     return {
       status: 200,
       body: { success: true, sale_id: sale?.id, status: 'approved' },
+    };
+  }
+
+  /** Reembolso e chargeback do formato atual: a cobrança exata, pelo id do pagamento. */
+  private async refundPayment(
+    supabaseAdmin: ReturnType<SupabaseService['getClient']>,
+    payload: any,
+    userId: string,
+    integrationId: string,
+  ): Promise<{ status: number; body: any }> {
+    const paymentId = payload.Purchase?.PaymentId;
+    if (!paymentId) {
+      return { status: 400, body: { error: 'Reembolso sem Purchase.PaymentId' } };
+    }
+    const { data: sale } = await supabaseAdmin
+      .from('sales')
+      .select('id, status')
+      .eq('user_id', userId)
+      .eq('checkout_integration_id', integrationId)
+      .eq('external_id', paymentId)
+      .maybeSingle();
+    if (sale && sale.status !== 'refunded') {
+      const { error } = await supabaseAdmin.from('sales').update({ status: 'refunded' }).eq('id', sale.id);
+      if (error) throw error;
+    }
+    await supabaseAdmin
+      .from('checkout_integrations')
+      .update({ last_webhook_at: new Date().toISOString() })
+      .eq('id', integrationId);
+    return {
+      status: 200,
+      body: sale
+        ? { success: true, sale_id: sale.id, status: 'refunded' }
+        : { success: true, ignored: true, reason: 'Nenhuma venda com este pagamento' },
     };
   }
 

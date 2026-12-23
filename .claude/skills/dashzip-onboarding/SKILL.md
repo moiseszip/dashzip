@@ -43,7 +43,7 @@ Para cada oferta:
 
 1. Nome e um emoji (aparece no seletor e nas notificações).
 2. Páginas de venda: URLs e onde estão hospedadas (Vercel, WordPress, Lovable, construtor de páginas…) e se o agente tem acesso ao código.
-3. Checkout: plataforma (Hotmart, Kiwify, Cakto, Ticto, Eduzz, Monetizze, Greenn, Lastlink, Kirvano, PerfectPay, Payt, Hubla, Guru, CartPanda, Yampi, Mundpay, GGCheckout, Wiven, Frendz, Herospark, Kavoo, PagTrust, Assiny, Doppus, AbacatePay, Wiapy) e se tem acesso admin para criar webhook.
+3. Checkout: plataforma (Hotmart, Kiwify, Cakto, Ticto, Eduzz, Monetizze, Greenn, Lastlink, Kirvano, PerfectPay, Payt, Hubla, Guru, CartPanda, Yampi, Mundpay, GGCheckout, Wiven, Frendz, Herospark, Kavoo, PagTrust, Assiny, Doppus, AbacatePay, Asaas, Wiapy) e se tem acesso admin para criar webhook.
 4. Produtos, order bumps e upsells (nomes como aparecem no checkout).
 5. Código curto da oferta usado nos nomes das campanhas (ex.: `CUR` em `CUR | Vídeo 03 | ABO`) — liga campanhas à oferta em Acompanhamento de testes.
 6. Contas de anúncio do Meta que rodam a oferta.

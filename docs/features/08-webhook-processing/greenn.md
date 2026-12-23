@@ -17,6 +17,8 @@ Greenn usa o campo `currentStatus` (e `event` + `type`):
 | `canceled` | refunded |
 | `unpaid` | refunded |
 
+`type=contract` (assinatura) só conta quando `paid`, com o id de `currentSale`: é o mesmo pagamento da venda e não duplica. Contrato `canceled` ou `unpaid` não muda a venda. Ver [Assinaturas por checkout](../33-subscriptions/subscriptions.md#greenn).
+
 Eventos ignorados:
 - `event=checkoutAbandoned`
 - `type=lead`

@@ -15,7 +15,9 @@ O token e comparado com `webhook_secret` na tabela `checkout_integrations` onde 
 
 ## 3. Eventos Aceitos
 
-LastLink nao usa campo `event`. O tipo e detectado pela estrutura do payload:
+No formato atual o corpo e `{ Id, Event, IsTest, Data }`. `Purchase_Order_Confirmed` e `Recurrent_Payment` criam a venda; `Payment_Refund` e `Payment_Chargeback` reembolsam a cobranca com o mesmo `PaymentId`; os demais sao ignorados.
+
+No formato antigo, sem `Data` e sem `Event`, o tipo e detectado pela estrutura do payload:
 
 | Estrutura do Payload | Acao |
 |---------------------|------|

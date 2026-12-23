@@ -21,6 +21,7 @@ export interface ParsedCheckout {
   event: string | null;
   status: string | null;
   externalId: string | null;
+  orderId: string | null;
   customerName: string | null;
   customerEmail: string | null;
   customerPhone: string | null;
@@ -114,6 +115,7 @@ function decide(spec: CheckoutSpec, event: string | null, status: string | null)
 
   if (is(spec.approvedEvents)) return { decision: 'approved', reason: `evento ${event}` };
   if (is(spec.refundEvents)) return { decision: 'refunded', reason: `evento ${event}` };
+  if (spec.strictEvents) return { decision: 'ignored', reason: `evento "${event}" nao processado` };
 
   if (status) {
     if (APPROVED_STATUS.test(status)) return { decision: 'approved', reason: `status ${status}` };
@@ -165,6 +167,8 @@ export function parseCheckout(spec: CheckoutSpec, body: unknown): ParsedCheckout
     }
   }
 
+  const soldAt = str(body, spec.soldAt, 60);
+
   // O indexador em utm_term (Yampi, Wiapy, Doppus) não é UTM de verdade.
   if (utmTerm?.startsWith('stl_')) utmTerm = null;
 
@@ -174,6 +178,7 @@ export function parseCheckout(spec: CheckoutSpec, body: unknown): ParsedCheckout
     event,
     status,
     externalId: str(body, spec.externalId, 200),
+    orderId: str(body, spec.orderId, 200),
     customerName: name,
     customerEmail: str(body, spec.email, 320)?.toLowerCase() ?? null,
     customerPhone: str(body, spec.phone, 40),
@@ -189,7 +194,7 @@ export function parseCheckout(spec: CheckoutSpec, body: unknown): ParsedCheckout
     productName: str(body, spec.productName, 300),
     productId: str(body, spec.productId, 100),
     paymentMethod: str(body, spec.paymentMethod, 60),
-    soldAt: str(body, spec.soldAt, 60),
+    soldAt: soldAt && spec.soldAtBrasilia ? `${soldAt.replace(' ', 'T')}-03:00` : soldAt,
     utmSource,
     utmMedium,
     utmCampaign,

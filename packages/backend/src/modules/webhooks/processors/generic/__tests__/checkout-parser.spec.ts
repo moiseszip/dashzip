@@ -20,6 +20,16 @@ const PAYLOADS: Record<string, { body: any; expect: Record<string, unknown> }> =
     },
     expect: { externalId: 'AB-1', grossAmount: 97, currency: 'BRL', productId: 'P1', indexer: REF, utmSource: 'FB' },
   },
+  asaas: {
+    body: {
+      event: 'PAYMENT_CONFIRMED', dateCreated: '2026-12-10 09:00:00',
+      payment: { id: 'pay_1', value: 97, netValue: 94.5, description: 'Plano Pro', paymentLink: 'L1', billingType: 'PIX', externalReference: REF, status: 'CONFIRMED' },
+    },
+    expect: {
+      externalId: 'pay_1', grossAmount: 97, commissionAmount: 94.5, productName: 'Plano Pro', productId: 'L1', paymentMethod: 'PIX',
+      soldAt: '2026-12-10T09:00:00-03:00', indexer: REF, customerEmail: null,
+    },
+  },
   wiven: {
     body: {
       event: 'TRANSACTION_PAID',
@@ -142,6 +152,8 @@ describe('parseCheckout — um payload por plataforma, pelos caminhos dos contai
       const parsed = parseCheckout(CHECKOUT_SPECS[platform], body);
       expect(parsed.decision).toBe('approved');
       expect(parsed).toMatchObject(expected);
+      // O webhook do Asaas traz só o id do cliente, sem contato.
+      if (platform === 'asaas') return;
       expect(parsed.customerEmail).toMatch(/@mail\.com$/);
       expect(parsed.customerPhone).toBeTruthy();
       expect(parsed.customerName).toBeTruthy();

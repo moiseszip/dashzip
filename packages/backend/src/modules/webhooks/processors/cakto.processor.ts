@@ -4,7 +4,7 @@ import { WebhooksService } from '../webhooks.service';
 import { SalesService } from '../../sales/sales.service';
 import { describePayload } from '../../../shared/helpers/log-safe';
 
-const APPROVED_EVENTS = new Set(['purchase_approved']);
+const APPROVED_EVENTS = new Set(['purchase_approved', 'subscription_renewed']);
 const REFUNDED_EVENTS = new Set(['refund', 'chargeback']);
 const ACCEPTED_EVENTS = new Set([...APPROVED_EVENTS, ...REFUNDED_EVENTS]);
 

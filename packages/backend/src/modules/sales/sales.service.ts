@@ -35,6 +35,10 @@ export class SalesService {
     if (ctx?.trackingRef && !sale.metadata?.tracking_ref) {
       sale = { ...sale, metadata: { ...(sale.metadata ?? {}), tracking_ref: ctx.trackingRef } };
     }
+    // O bump é cobrado uma vez: só a linha principal carrega a assinatura.
+    if (ctx?.recurring && !sale.is_order_bump) {
+      sale = { ...sale, metadata: { ...(sale.metadata ?? {}), recurring: ctx.recurring } };
+    }
     if (ctx) {
       sale = { ...sale, metadata: { ...(sale.metadata ?? {}), sale_push_webhook: true } };
     }

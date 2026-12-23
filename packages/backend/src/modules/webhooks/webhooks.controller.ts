@@ -179,7 +179,8 @@ export class WebhooksController {
             ? /^([a-z0-9][a-z0-9-]*?)-(monthly|annual)-[0-9a-f-]+$/i.exec(checkout.externalId)
             : null;
           const plan = match?.[2]?.toLowerCase();
-          if (body.event !== 'subscription.completed' || !plan) {
+          // `renewed`: cada renovação paga, e a primeira cobrança depois do período de teste.
+          if (!['subscription.completed', 'subscription.renewed'].includes(body.event) || !plan) {
             res.status(200).send({ ignored: true });
             return;
           }
@@ -321,6 +322,7 @@ const PLATFORM_NAMES: Record<string, string> = {
   mundpay: 'Mundpay',
   monetizze: 'Monetizze',
   greenn: 'Greenn',
+  asaas: 'Asaas',
 };
 
 function platformName(platform: string): string {

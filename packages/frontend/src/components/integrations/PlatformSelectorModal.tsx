@@ -36,7 +36,7 @@ const ALL_PLATFORMS: CheckoutPlatform[] = [
   'hotmart', 'kiwify', 'kirvano', 'guru', 'perfectpay', 'ticto', 'payt', 'cakto',
   'hubla', 'cartpanda', 'ggcheckout', 'lastlink',
   'eduzz', 'mundpay', 'monetizze', 'greenn',
-  'wiven', 'frendz', 'herospark', 'kavoo', 'pagtrust', 'assiny', 'yampi', 'wiapy', 'doppus',
+  'wiven', 'frendz', 'herospark', 'kavoo', 'pagtrust', 'assiny', 'yampi', 'wiapy', 'doppus', 'asaas',
 ];
 
 export function PlatformSelectorModal({

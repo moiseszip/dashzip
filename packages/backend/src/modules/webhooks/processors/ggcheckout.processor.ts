@@ -4,12 +4,13 @@ import { WebhooksService } from '../webhooks.service';
 import { SalesService } from '../../sales/sales.service';
 import { describePayload } from '../../../shared/helpers/log-safe';
 
-const APPROVED_EVENTS = new Set(['pix.paid', 'card.paid']);
+const APPROVED_EVENTS = new Set(['pix.paid', 'card.paid', 'subscription.renewed']);
 const REFUNDED_EVENTS = new Set([
   'pix.refunded',
   'card.refunded',
   'pix.chargeback',
   'card.chargeback',
+  'card.charged_back',
 ]);
 const ACCEPTED_EVENTS = new Set([...APPROVED_EVENTS, ...REFUNDED_EVENTS]);
 
@@ -46,7 +47,10 @@ export class GGCheckoutProcessor {
     }
 
     const eventName = (payload.event || '').toLowerCase().trim();
-    if (!ACCEPTED_EVENTS.has(eventName)) {
+    // A renovação só entra com o pagamento dela: sem id, não dá para saber se já foi gravada.
+    const unpaidRenewal = eventName === 'subscription.renewed'
+      && !(payload.payment?.id && payload.payment?.status === 'paid');
+    if (!ACCEPTED_EVENTS.has(eventName) || unpaidRenewal) {
       return {
         status: 200,
         body: {

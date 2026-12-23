@@ -4,6 +4,7 @@ import {
   normalizeState,
   normalizeCity,
 } from '../../shared/helpers/normalize-state';
+import { webhookContext } from '../../shared/helpers/webhook-context';
 import {
   getStateFromPhone,
   getStateFromDDD,
@@ -116,6 +117,13 @@ export class WebhooksService {
     platform: string;
   }): Promise<{ id: string } | null> {
     const { userId, customerEmail, productName, checkoutIntegrationId, platform } = params;
+
+    // Numa assinatura, a venda mais recente da pessoa é o mês anterior, que foi
+    // pago: renovação recusada ou expirada não pode virar reembolso dele.
+    if (webhookContext.getStore()?.recurring) {
+      this.logger.log(`[findAndRefundOriginalSale] ${platform}: cobrança de assinatura sem venda gravada, nada a reembolsar`);
+      return null;
+    }
 
     if (!customerEmail) {
       this.logger.warn(

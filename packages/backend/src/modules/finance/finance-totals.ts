@@ -1,3 +1,4 @@
+import type { RecurringCharge } from '../../shared/helpers/recurring-charge';
 import { DEFAULT_TIMEZONE, dayInTimezone } from '../../shared/helpers/timezone';
 
 export interface CheckoutRule {
@@ -123,6 +124,8 @@ export interface FinanceSale {
     product_id?: string | null;
     /** Id do produto na Wiapy, posto na união com o webhook: liga a venda ao plano de assinatura. */
     wiapy_product_id?: string;
+    /** Cobrança de assinatura lida do webhook (docs/features/33-subscriptions). */
+    recurring?: RecurringCharge;
   } | null;
 }
 

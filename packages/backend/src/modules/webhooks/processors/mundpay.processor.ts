@@ -5,7 +5,7 @@ import { SalesService } from '../../sales/sales.service';
 import { describePayload } from '../../../shared/helpers/log-safe';
 
 const APPROVED_EVENTS = new Set(['order.paid']);
-const REFUNDED_EVENTS = new Set(['order.refunded', 'order.chargedback']);
+const REFUNDED_EVENTS = new Set(['order.refunded', 'order.chargedback', 'order.chargeback']);
 const ACCEPTED_EVENTS = new Set([...APPROVED_EVENTS, ...REFUNDED_EVENTS]);
 
 const STATUS_TO_EVENT: Record<string, string> = {

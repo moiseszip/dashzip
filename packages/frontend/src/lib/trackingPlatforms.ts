@@ -44,6 +44,8 @@ export const TRACKING_PLATFORMS: TrackingPlatform[] = [
   { id: 'assiny', name: 'Assiny', param: 'xcod', sales: true },
   { id: 'yampi', name: 'Yampi', param: 'utm_term', sales: true },
   { id: 'abacatepay', name: 'AbacatePay', param: 'sck', sales: true },
+  // O link de pagamento do Asaas não devolve o sck: o código da visita vai em externalReference.
+  { id: 'asaas', name: 'Asaas', param: 'sck', sales: true },
   { id: 'wiapy', name: 'Wiapy', param: 'utm_term', sales: true },
   { id: 'doppus', name: 'Doppus', param: 'utm_term', sales: true },
 ];

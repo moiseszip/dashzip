@@ -9,6 +9,7 @@ Processar notificacoes de vendas da plataforma GGCheckout, capturando dados de p
 | Fonte | Campo |
 |-------|-------|
 | Headers genericos | `x-webhook-token`, `x-api-token`, `authorization-token` |
+| Headers da GG Checkout | `x-secret` ou `Authorization: Bearer <secret>` |
 | Body | `payload.token` |
 
 O token e comparado com `webhook_secret` na tabela `checkout_integrations` onde `platform = 'ggcheckout'` e `is_active = true`.
@@ -22,7 +23,8 @@ O token e comparado com `webhook_secret` na tabela `checkout_integrations` onde 
 | `pix.refunded` | Criar venda com status `refunded` |
 | `card.refunded` | Criar venda com status `refunded` |
 | `pix.chargeback` | Criar venda com status `refunded` |
-| `card.chargeback` | Criar venda com status `refunded` |
+| `card.chargeback`, `card.charged_back` | Criar venda com status `refunded` |
+| `subscription.renewed`, com pagamento `paid` | Criar venda da renovação |
 
 ## 4. Mapeamento de Status
 
@@ -73,3 +75,7 @@ Extraido de `params.utm_content` usando `extractNumericAdId()`.
 ```
 POST /api/webhooks/ggcheckout
 ```
+
+## Assinatura
+
+`subscription.renewed` com `payment.status: paid` cria a venda da renovação, sem Purchase para a Meta. [Assinaturas por checkout](../33-subscriptions/subscriptions.md#gg-checkout).

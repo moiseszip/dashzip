@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'async_hooks';
+import type { RecurringCharge } from './recurring-charge';
 
 /**
  * O que um webhook de venda carrega de uma ponta à outra do processamento,
@@ -17,11 +18,14 @@ import { AsyncLocalStorage } from 'async_hooks';
  *
  * notificationSaleIds: novas vendas pendentes ou aprovadas, que podem ter
  *   avisos na fila de Web Push.
+ *
+ * recurring: a assinatura desta cobrança, quando há (webhooks/recurring-readers).
  */
 export interface WebhookContext {
   trackingRef: string | null;
   approvedSaleIds: string[];
   notificationSaleIds: string[];
+  recurring?: RecurringCharge | null;
 }
 
 export const webhookContext = new AsyncLocalStorage<WebhookContext>();

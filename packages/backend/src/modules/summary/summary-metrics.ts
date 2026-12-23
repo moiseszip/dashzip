@@ -369,6 +369,7 @@ export function buildSummary(input: SummaryInput | (Omit<SummaryInput, 'checkout
   const recurrence = input.recurrence ? recurrenceMetrics(input.recurrence, timeZone) : null;
   const plans = new Set(input.recurrence?.subscriptions?.map((s) => s.productId));
   const isPlan = ({ metadata }: SummarySale) => {
+    if (metadata?.recurring) return true;
     const id = metadata?.wiapy_product_id ?? metadata?.product_id;
     return typeof id === 'string' && plans.has(id);
   };

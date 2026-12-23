@@ -115,3 +115,7 @@ Respostas:
 - `401` - Token invalido ou integracao nao encontrada
 - `405` - Metodo HTTP nao permitido
 - `500` - Erro interno
+
+## Assinatura
+
+`SUBSCRIPTION_RENEWED` cria uma venda com o id `<sale_id>:<data>`. Os outros eventos `SUBSCRIPTION_*` não mudam a venda. [Assinaturas por checkout](../33-subscriptions/subscriptions.md#kirvano).

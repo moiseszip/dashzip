@@ -63,6 +63,15 @@ export class GuruProcessor {
       };
     }
 
+    // O webhook de assinaturas e o de e-tickets têm outro corpo: o `id` não é de
+    // venda, e "canceled" ali não é reembolso. A renovação chega como transação.
+    if (payload.webhook_type && payload.webhook_type !== 'transaction') {
+      return {
+        status: 200,
+        body: { success: true, ignored: true, reason: `Webhook "${payload.webhook_type}" não processado` },
+      };
+    }
+
     const supabaseAdmin = this.supabase.getClient();
 
     // Find integration by token

@@ -18,6 +18,7 @@ import { storedIds } from '../wiapy/wiapy-sales';
 import { WiapySalesService } from '../wiapy/wiapy-sales.service';
 import { WiapySubscriptionsService } from '../wiapy/wiapy-subscriptions.service';
 import type { Subscription } from './recurrence';
+import { WebhookSubscriptionsService } from './webhook-subscriptions.service';
 
 export interface SummaryQuery {
   days?: number;
@@ -84,6 +85,7 @@ export class SummaryService {
     private readonly timezones: WorkspaceTimezoneService,
     private readonly wiapySales: WiapySalesService,
     private readonly wiapySubscriptions: WiapySubscriptionsService,
+    private readonly webhookSubscriptions: WebhookSubscriptionsService,
     private readonly cache: CacheService,
   ) {}
 
@@ -144,7 +146,7 @@ export class SummaryService {
     const db = this.supabase.getClient();
     const warnings: string[] = [];
     const checkoutOnly = query.checkoutOnly === true;
-    const [settings, checkoutsResult, live, expenses, connectionsResult, subscriptions] = await Promise.all([
+    const [settings, checkoutsResult, live, expenses, connectionsResult, fromWiapy, fromWebhook] = await Promise.all([
       this.finance.readSettings(workspaceId),
       db.from('checkout_integrations').select('id,platform,use_commission_value').eq('workspace_id', workspaceId),
       // Com a Wiapy conectada, o período vem dela (na hora) unido ao webhook.
@@ -154,11 +156,17 @@ export class SummaryService {
         .eq('workspace_id', workspaceId).eq('is_active', true),
       // Como o gasto, não segue o filtro de produto: o webhook e a assinatura usam nomes diferentes para o mesmo plano.
       checkoutOnly || (query.platforms?.length && !query.platforms.includes('wiapy')) ? undefined : this.wiapySubscriptions.list(workspaceId),
+      checkoutOnly ? undefined : this.webhookSubscriptions.list(workspaceId, query.platforms),
     ]);
     if (checkoutsResult.error || connectionsResult.error) throw new InternalServerErrorException('Não foi possível carregar o painel.');
     const salesAll = live.rows;
     warnings.push(...live.warnings);
-    if (subscriptions === null) warnings.push('Assinaturas da Wiapy indisponíveis agora: MRR, churn e assinantes ficam sem valor até a próxima atualização.');
+    if (fromWiapy === null) warnings.push('Assinaturas da Wiapy indisponíveis agora: MRR, churn e assinantes ficam sem valor até a próxima atualização.');
+    if (fromWebhook === null) warnings.push('Assinaturas recebidas por webhook indisponíveis agora: MRR, churn e assinantes ficam sem valor até a próxima atualização.');
+    if (fromWebhook?.unmeasured) {
+      warnings.push(`Assinaturas fora do MRR: ${fromWebhook.unmeasured}. O checkout não informou o ciclo ou cobrou em outra moeda. Sem o ciclo, elas entram a partir da segunda cobrança.`);
+    }
+    const subscriptions = mergeSubscriptions([fromWiapy, fromWebhook && fromWebhook.subscriptions]);
     const checkouts = (checkoutsResult.data ?? []) as FinanceCheckout[];
     const platformOf = new Map(checkouts.map((c) => [c.id, c.platform]));
 

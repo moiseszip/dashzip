@@ -1,8 +1,8 @@
 # Assinaturas por checkout (MRR e churn)
 
-> **Modulo:** `packages/backend/src/modules/summary/recurrence.ts` (cálculo) e uma fonte por checkout | **Pagina:** Resultado, categoria **Assinaturas**
+> **Modulo:** `packages/backend/src/modules/summary/recurrence.ts` (cálculo), `webhooks/recurring-readers.ts` (um leitor por checkout) e `wiapy/wiapy-subscriptions*.ts` | **Pagina:** Resultado, categoria **Assinaturas**
 > **Ultima atualizacao:** 2026-12-23
-> **Status:** Em construção. Wiapy pronta; os demais checkouts entram um a um.
+> **Status:** 19 checkouts prontos. Só a Wiapy foi conferida com dado real; os demais seguem a documentação oficial de cada um.
 
 ---
 
@@ -14,18 +14,32 @@ As regras dos cards (RN-22 a RN-26) e a comparação com a UTMify estão no [Res
 
 ## 2. Situação por checkout
 
-| Checkout | Fonte possível | Estado | Falta |
+"Pronto" = a renovação vira venda e a assinatura entra no MRR. A base é o que foi lido para escrever o leitor. Nenhum foi conferido com renovação real, fora a Wiapy com uma assinatura ativa.
+
+| Checkout | Estado | De onde sai o ciclo | Base |
 |---|---|---|---|
-| [Wiapy](#wiapy) | API (MCP) | **Pronto** | Conferir com um cancelamento e uma renovação reais |
-| [AbacatePay](#abacatepay) | API REST + webhook | Pesquisado | Chave com `SUBSCRIPTION:READ`; aceitar a renovação no webhook |
-| [Cakto](#cakto) | API REST + webhook | Pesquisado | Credencial da API; aceitar os eventos de assinatura |
-| [Hotmart](#hotmart) | Webhook (e API, a confirmar) | Pesquisa parcial | Payload real de assinatura |
-| [Kiwify](#kiwify) | Webhook | Pesquisa parcial | Payload real de renovação e cancelamento |
-| [Hubla](#hubla) | Webhook | Só payload | Payload real de renovação e cancelamento |
-| [LastLink](#lastlink) | Webhook | Só código | Payload real; significado de `Recurrency` |
-| [Monetizze](#monetizze) | Webhook | Só payload | Separar cancelamento de reembolso |
-| [Greenn, Ticto, Guru e PerfectPay](#greenn-ticto-guru-e-perfectpay) | Webhook | Só indícios | Payload real de assinatura |
-| Eduzz, Kirvano, PayT, CartPanda, GG Checkout, Mundpay, Wiven, Frendz, Herospark, Kavoo, PagTrust, Assiny, Yampi, Doppus | — | Não pesquisado | Tudo |
+| [Wiapy](#wiapy) | Pronto (API) | `product.interval` | Resposta real da conta |
+| [AbacatePay](#abacatepay) | Pronto | `subscription.frequency` | Documentação oficial |
+| [Asaas](#asaas) | Pronto, com limites | Distância entre cobranças | Documentação oficial |
+| [Cakto](#cakto) | Pronto | `recurrence_period`, em dias | Documentação oficial e payload real |
+| [Kiwify](#kiwify) | Pronto | `Subscription.plan.frequency` | Documentação oficial |
+| [Hubla](#hubla) | Pronto | `billingCycleMonths` | Documentação oficial |
+| [LastLink](#lastlink) | Pronto | `Plan.Recurrency`, em meses | Documentação oficial |
+| [Assiny](#assiny) | Pronto | `subscription.recurrence` | Documentação oficial |
+| [Mundpay](#mundpay) | Pronto | `interval` + `interval_count` | Documentação oficial |
+| [Ticto](#ticto) | Pronto | `subscriptions[].interval`, em meses | Documentação oficial |
+| [PerfectPay](#perfectpay) | Pronto | Até `next_charge_date` | Documentação oficial |
+| [Greenn](#greenn) | Pronto | `product.period`, em dias | Documentação oficial (parcial) |
+| [Monetizze](#monetizze) | Pronto, com limites | Data de início ÷ número da parcela | Documentação oficial |
+| [Eduzz](#eduzz) | Pronto, com limites | Distância entre cobranças | Documentação oficial |
+| [Hotmart](#hotmart) | Pronto, a confirmar | Até `date_next_charge` | Pacote de terceiros que segue a documentação oficial |
+| [PayT](#payt) | Pronto, a confirmar | `periodicity` | Documentação de terceiros |
+| [Guru](#guru) | Pronto, a confirmar | `charged_every_days` | Indícios em integrações de terceiros |
+| [Kirvano](#kirvano) | Pronto, a confirmar | `plan.charge_frequency` | API oficial; o corpo do webhook não é público |
+| [PagTrust](#pagtrust) | Pronto, a confirmar | Como a Hotmart | Mesmo formato da Hotmart |
+| [GG Checkout](#gg-checkout) | Só faturamento | — | Documentação oficial: a renovação não traz o id da assinatura |
+| [Herospark](#sem-suporte) | Sem suporte | — | O corpo do webhook é montado pelo usuário |
+| [CartPanda, Yampi, Doppus, Wiven, Frendz e Kavoo](#sem-suporte) | Sem suporte | — | Sem documentação pública de assinatura |
 
 Sem fonte pronta, os cards mostram "—". Nunca zero, porque zero diria que não há assinantes.
 
@@ -71,28 +85,42 @@ E a leitura tem três respostas:
 
 ### De onde ler: API ou webhook
 
-1. **API, quando existe.** Traz a base inteira, inclusive quem assinou antes de conectar o painel. É lida na hora, com cache em memória, sem gravar histórico, como na [Wiapy](../07-integrations/wiapy.md).
-2. **Webhook, quando não há API.** As cobranças já ficam em `sales`. A fonte agrupa as linhas pelo id da assinatura em `metadata` e monta os trechos (data da cobrança + ciclo). Limites: só conhece quem pagou depois da conexão, e o processor precisa gravar os campos abaixo.
+1. **API, quando há conexão.** Traz a base inteira, inclusive quem assinou antes de conectar o painel. É lida na hora, com cache em memória, sem gravar histórico. Hoje só a [Wiapy](../07-integrations/wiapy.md).
+2. **Webhook, nos demais.** `readRecurringCharge` lê a assinatura no corpo do webhook e a venda guarda o resultado em `sales.metadata.recurring`. O MRR sai das cobranças aprovadas (`summary/webhook-subscriptions.ts`).
 
-Campos que o processor de um checkout do tipo 2 grava em `metadata`, sempre com estes nomes:
+```ts
+interface RecurringCharge {
+  platform: string;
+  id: string;            // o mesmo em todas as cobranças da assinatura
+  cycle: string | null;  // "1 month", "12 month", "7 day"; null = o checkout não informa
+  amount: number | null; // valor do plano por ciclo, em reais; null = vale o valor da venda
+}
+```
 
-| Campo | Conteúdo |
-|---|---|
-| `subscription_id` | Id da assinatura no checkout |
-| `subscription_interval` | `weekly`, `monthly`, `bimonthly`, `quarterly`, `semiannual` ou `yearly` |
-| `product_id` | Id do plano |
+Como a conta usa só cobranças pagas, **o aviso de cancelamento não é necessário**: quem não renova sai no fim do período pago (FA-03).
 
-`subscription_id` já é gravado por Hubla, LastLink e Greenn. `subscription_interval` ainda não existe em nenhum.
+| # | Regra do webhook | Por quê |
+|---|---|---|
+| FW-01 | Só conhece quem pagou depois de o webhook ser conectado. Vendas antigas não têm `recurring` | O webhook não manda histórico |
+| FW-02 | Ciclo não informado sai da distância até a cobrança vizinha. Na primeira cobrança, vale o ciclo dos outros assinantes do mesmo plano, se for um só | A primeira cobrança não tem vizinha |
+| FW-03 | Sem como saber o ciclo, ou cobrada em outra moeda, a assinatura fica fora e a tela avisa quantas são | FA-06. Uma assinatura não pode apagar o MRR das outras |
+| FW-04 | Evento próprio de renovação não manda Purchase para a Meta | A Meta contaria de novo quem já comprou. Vale para AbacatePay, Cakto, GG Checkout, Kirvano, LastLink e PayT |
+| FW-05 | Cobrança de assinatura sem venda gravada nunca reembolsa "a última venda da pessoa" | A última venda é o mês anterior, que foi pago |
+| FW-06 | Cancelamento e atraso não mudam a venda. Só reembolso e chargeback mudam | Cancelar não devolve dinheiro |
+| FW-07 | Com "usar comissão" ligada, o MRR usa o valor do plano quando o checkout o informa. Kiwify, Hubla, Greenn, Guru, Kirvano e Monetizze não informam: o MRR fica líquido | FA-02 pede o valor antes das taxas |
 
-## 4. Como incluir um checkout
+Nos checkouts em que a renovação chega com o mesmo evento da compra (Hotmart, Kiwify, Hubla, Eduzz, Mundpay, Ticto, PerfectPay, Guru, Greenn, Monetizze, Asaas e Assiny), o Purchase continua saindo, como já saía.
 
-1. Consiga payloads reais (sem dado de cliente): primeira cobrança, renovação, atraso, cancelamento e reembolso. Documentação sem payload deixa a linha como "Pesquisado".
-2. Complete a seção do checkout abaixo, com a tabela de tradução e o que ficou por confirmar.
-3. Escreva a tradução como função pura, com testes para cada regra FA. O modelo é `wiapy/wiapy-subscriptions.ts`.
-4. Escreva a leitura com as três respostas da seção 3. O modelo é `wiapy/wiapy-subscriptions.service.ts`.
-5. Em `SummaryService.readPanel`, leia a nova fonte junto com a da Wiapy e una com `mergeSubscriptions`, que já trata falha e repetição. Cada fonte respeita o filtro de checkout. Prefixe o `id` com a plataforma para dois checkouts não colidirem.
-6. Garanta que a venda guarde o id do plano, para o card Receita de assinaturas.
-7. Confira os cards contra a tela do próprio checkout e atualize a tabela da seção 2.
+## 4. Como incluir ou conferir um checkout
+
+1. Consiga payloads reais, sem dado de cliente: primeira cobrança, renovação, atraso, cancelamento e reembolso.
+2. Escreva o leitor em `webhooks/recurring-readers.ts`. Ele só diz "esta cobrança é da assinatura X, com ciclo Y"; compra avulsa, parcelamento e teste devolvem `null`.
+3. Confira no processor se a renovação é aceita, com id de venda próprio, e se cancelar não vira reembolso.
+4. Se a renovação tem evento próprio, inclua em `RENEWAL_EVENTS` (FW-04).
+5. Acrescente o checkout em `__tests__/recurring-webhooks.spec.ts`, que passa os webhooks pelo caminho inteiro.
+6. Compare os cards com a tela do checkout e atualize a tabela da seção 2.
+
+Para um checkout com API, o modelo é `wiapy/wiapy-subscriptions*.ts`. Una em `SummaryService.readPanel` com `mergeSubscriptions` e tire a plataforma dos leitores, para não contar duas vezes.
 
 ## 5. Regras por checkout
 
@@ -119,100 +147,167 @@ Particularidades:
 
 ### AbacatePay
 
-Fonte recomendada: API v2, `GET /subscriptions/list` (cursor, 100 por página; chave com `SUBSCRIPTION:READ`). O webhook continua cuidando das vendas.
-
-| Comum | API / webhook |
+| | |
 |---|---|
-| Em dia | `status: ACTIVE` e fora do período de teste (`trialEndsAt`) |
-| Fora | `CANCELLED`. `PENDING` não entra |
-| Ciclo | `WEEKLY`, `MONTHLY`, `QUARTERLY`, `SEMIANNUALLY`, `ANNUALLY` (`subscription.frequency` no webhook) |
-| Valor | `amount`, em centavos |
-| Fim do ciclo pago | `currentPeriodEnd`; próxima cobrança em `nextChargeAt` |
-| Cancelamento | No webhook: `canceledAt` e `cancelPolicy` (`NOW` ou `NEXT_CYCLE`). `NEXT_CYCLE` segue a FA-03 |
-| Teste | `devMode: true` fica fora |
+| Cobrança | `subscription.completed` (primeira) e `subscription.renewed` (renovações, e a primeira depois do período de teste) |
+| Assinatura | `data.subscription.id`; valor em `amount`, em centavos |
+| Id da venda | `data.payment.id`. O `checkout.id` se repete em todas as renovações |
 
-Eventos de webhook: `subscription.completed` (primeira cobrança), `trial_started`, `renewed`, `payment_failed`, `plan_changed` e `cancelled`.
+Marque os dois eventos no webhook. A assinatura só entra com `externalId` no formato `<produto>-<monthly|annual>-<uuid>`, que separa as ofertas da mesma loja. Cada cobrança também dispara `checkout.completed`, que é ignorado. Ambiente de teste (`devMode`) fica fora.
 
-**Lacunas no código de hoje:**
+**Possível evolução:** a API `GET /subscriptions/list` traria quem assinou antes da conexão, e `GET /public-mrr/mrr` serve para conferir o número. Pedem chave com `SUBSCRIPTION:READ`.
 
-- `webhooks.controller.ts` ignora todo evento `subscription.*` que não seja `subscription.completed`. **A renovação paga não vira venda e não entra no faturamento.** Resolver antes do MRR.
-- Ao aceitar `renewed`, use `payment.id` como id da venda: o `checkout.id` é o mesmo em todas as renovações. Cada cobrança paga também dispara `checkout.completed`; aceite um evento só.
-- Com período de teste, `completed` não sai. A primeira cobrança chega como `renewed`.
+Fontes: [eventos](https://docs.abacatepay.com/pages/webhooks/events/subscriptions), [lista](https://docs.abacatepay.com/pages/subscriptions/list), [MRR](https://docs.abacatepay.com/pages/trustMRR/mrr).
 
-**A confirmar:** a listagem traz `customerId`, não o e-mail; o esquema publicado não mostra `frequency` nem `canceledAt`, então talvez o ciclo precise vir do produto. O endpoint `GET /public-mrr/mrr` devolve o MRR e as assinaturas ativas da loja e serve para conferir o nosso número.
+### Asaas
 
-Documentação: [assinaturas](https://docs.abacatepay.com/pages/subscriptions/list), [eventos](https://docs.abacatepay.com/pages/webhooks/events/subscriptions), [MRR](https://docs.abacatepay.com/pages/trustMRR/mrr).
+| | |
+|---|---|
+| Cobrança | `PAYMENT_CONFIRMED` e `PAYMENT_RECEIVED`, com o mesmo `payment.id`: contam uma vez |
+| Assinatura | `payment.subscription` |
+| Reembolso | `PAYMENT_REFUNDED` e `PAYMENT_CHARGEBACK_REQUESTED`. Estorno parcial, negado ou em andamento não mexe na venda |
+| Token | Header `asaas-access-token` |
+
+Limites do webhook do Asaas:
+
+- **Não traz nome, e-mail nem telefone**, só o id do cliente. Cada assinatura conta como um assinante, e a venda chega sem contato para a Meta.
+- **Não traz o ciclo.** Um plano só entra no MRR quando algum assinante dele paga a segunda cobrança (FW-02).
+- **Não devolve UTM.** A venda só se liga ao anúncio se a cobrança for criada com `stl_<sessão>` em `externalReference`.
+- Parcelas do mesmo parcelamento viram um pedido só (`payment.installment`).
+
+Ler o cliente e o ciclo pela API resolve os dois primeiros. Exige guardar uma chave de API do Asaas.
+
+Fontes: [cobranças](https://docs.asaas.com/docs/webhook-para-cobrancas), [assinaturas](https://docs.asaas.com/docs/eventos-para-assinaturas), [token](https://docs.asaas.com/docs/sobre-os-webhooks).
 
 ### Cakto
 
-Fonte recomendada: API pública, `GET /public_api/subscriptions/` e `GET /public_api/subscriptions/{id}/billing-cycles/` (escopo `read subscriptions`).
-
-| Comum | Cakto |
+| | |
 |---|---|
-| Em dia | `active`, com ao menos um pagamento (`paid_payments_quantity`) |
-| Fora | `inactive`, `canceled`, `expired`, `paused`, `late`; `trial` ainda não pagou |
-| Ciclo | `recurrence_period`, em **dias** (365 = anual). Converter por faixa, não por igualdade |
-| Valor | `amount`, decimal em texto; conferir `currency` |
-| Cobranças | `billing-cycles`: `status: paid`, `completed_at`, `amount` |
-| Cancelamento | `canceledAt`, com `canceledBy` e o motivo |
+| Cobrança | `purchase_approved` (primeira) e `subscription_renewed`. Marque os dois |
+| Assinatura | `data.subscription.id`; valor em `subscription.amount` |
+| Id da venda | `data.refId`: cada renovação é um pedido novo |
 
-Eventos de webhook: `subscription_created`, `renewed`, `renewal_refused`, `renewal_pending`, `paused`, `resumed`, `late`, `late_recovered` e `canceled`, todos com o prefixo `subscription_`.
+Parcelas do Parcelamento Inteligente (`smart_installment_paid`) não são renovação e hoje não entram no faturamento. O webhook V2 da Cakto, com `data` em lista, não é aceito: use o V1.
 
-**Lacunas no código de hoje:** `cakto.processor.ts` só aceita `purchase_approved`, `refund` e `chargeback`, e não grava o bloco `subscription`. **`subscription_renewed` é descartado.** Falta confirmar se a renovação também chega como `purchase_approved`; se não chegar, ela não entra no faturamento.
-
-**A confirmar:** `paid_payments_quantity` veio `0` num payload de assinatura ativa, então pode atualizar depois do evento. No Pix comum, a assinatura segue ativa por cerca de 10 dias com o Pix vencido: pela FA-04, ela sai da base antes disso.
-
-Documentação: [listar](https://docs.cakto.com.br/api-reference/subscriptions/list), [ciclos](https://docs.cakto.com.br/api-reference/subscriptions/billing-cycles), [webhooks](https://docs.cakto.com.br/conceitos/webhooks).
-
-### Hotmart
-
-| Comum | Hotmart |
-|---|---|
-| Cobrança | `PURCHASE_APPROVED`, com `purchase.recurrence_number` e `purchase.date_next_charge` (ms) |
-| Assinante | `subscriber.code`. A mesma pessoa tem um código por produto |
-| Cancelamento | `SUBSCRIPTION_CANCELLATION`. O acesso segue até `date_next_charge` (FA-03) |
-| Troca | Há evento de mudança de plano e de data de cobrança |
-
-Hoje `metadata.subscription` guarda `purchase.subscription`. **A confirmar** com payload real: se esse é o caminho certo, onde fica o código do assinante na compra e de onde sai o ciclo. `PURCHASE_COMPLETE` chega depois do `APPROVED` da mesma cobrança e não pode contar duas vezes.
-
-Documentação: [compra](https://developers.hotmart.com/docs/en/2.0.0/webhook/purchase-webhook/), [cancelamento](https://developers.hotmart.com/docs/en/2.0.0/webhook/cancel-subscription-webhook/).
+Fonte: [webhooks](https://docs.cakto.com.br/conceitos/webhooks).
 
 ### Kiwify
 
-A documentação lista os gatilhos `subscription_renewed`, `subscription_late` e `subscription_canceled`, sem o corpo. Hoje o processor usa `subscription.id` como id da venda quando falta `order_id` e não grava dados de assinatura. **Cuidado:** sem `order_id`, renovações da mesma assinatura cairiam na mesma linha.
+Cada renovação gera um `order_id` novo e chega como `order_approved`; o `subscription_id` é o mesmo em todas. `subscription_renewed` repete o mesmo pedido e não duplica. `subscription_canceled` e `subscription_late` não mudam a venda paga.
 
-Documentação: [webhooks](https://docs.kiwify.com.br/api-reference/webhooks/create).
+Fonte: [eventos de assinatura](https://docs.kiwify.com.br/api-reference/webhooks/subscription-events).
 
 ### Hubla
 
-O payload v2 `subscription.activated` traz `event.subscription`: `id`, `status`, `billingCycleMonths` (12 = anual), `activatedAt`, `autoRenew`, `freeTrial` e `lastInvoice` com valores em centavos. É o que mais se aproxima do formato comum. O processor já grava `subscription_id`, mas não o ciclo. **A confirmar:** eventos de renovação e cancelamento.
+Cada renovação é uma fatura nova em `invoice.payment_succeeded` (`invoice.type: "renewal"`). Só conta `subscriptions[]` com `type: "recurring"`. A venda com order bump vira uma linha por produto, e só a principal carrega a assinatura.
+
+Use o modo **Integração recomendada** na regra. No modo de compatibilidade a Hubla não manda o valor por produto: a venda entra inteira, sem separar os bumps.
+
+Fontes: [fatura](https://hubla.gitbook.io/docs/webhooks/eventos/fatura), [modo de envio](https://hubla.gitbook.io/docs/webhooks/como-enviar-seus-dados).
 
 ### LastLink
 
-O processor já grava `subscription_id` (`Subscriptions[0].Id`) e `recurrency` (`Purchase.Recurrency`). O evento com `Action: "Remove"` tira o acesso e hoje entra como reembolso. **A confirmar:** se `Recurrency` é o número da cobrança ou o ciclo, e se cancelar sem estorno também manda `Remove`.
+| | |
+|---|---|
+| Cobrança | `Purchase_Order_Confirmed` e `Recurrent_Payment`, dentro de `Data` |
+| Assinatura | `Subscriptions[0].Id`; valor em `Plan.Amount` |
+| Ciclo | `Recurrency` é o ciclo em meses (0 = compra única). O número da cobrança é `RecurrenceNumber` |
+| Reembolso | `Payment_Refund` e `Payment_Chargeback`, pelo `PaymentId` |
+
+O formato antigo, sem `Data` e sem `Event`, continua aceito. Nele, a remoção de acesso ainda vale como reembolso. **A confirmar:** em que header a LastLink manda o token, que a documentação não diz.
+
+Fonte: [webhook](https://support.lastlink.com/pt-BR/articles/12587805-documentacao-de-webhook-da-lastlink).
+
+### Assiny
+
+A renovação chega como `approved_purchase`, com transação própria; `subscription_renew` é um segundo aviso da mesma cobrança e é ignorado. Assinatura em `data.offer.subscription.id`, valor em `offer.amount` (centavos). `chargedback_purchase` é reembolso.
+
+Fonte: [assinatura renovada](https://docs.assiny.com.br/webhooks/payloads/assinatura-renovada).
+
+### Mundpay
+
+O dinheiro chega sempre em `order.paid`, inclusive na renovação, com o bloco `subscription` (`public_id`, `snapshot_price_cents`). Eventos `subscription.*` e `trial.*` não são cobrança.
+
+Fonte: [webhooks de assinatura](https://docs.mundpay.com/guides/subscriptions/webhooks).
+
+### Ticto
+
+`status: authorized`, com `subscriptions[]`. Parcelamento inteligente (`is_smart_installment: 1`) fica fora. **A confirmar:** se `order.hash` muda a cada renovação. Se não mudar, a renovação é tratada como reentrega e não entra.
+
+Fonte: [eventos de venda v2](https://docs.ticto.com.br/webhooks/v2).
+
+### PerfectPay
+
+Todo evento de assinatura usa o mesmo corpo da venda, com o bloco `subscription`. O ciclo é a distância entre a aprovação e `next_charge_date`. **A confirmar:** se `code` muda a cada renovação.
+
+Fonte: [webhooks](https://app.perfectpay.com.br/docs/api/webhooks).
+
+### Greenn
+
+Assinatura é `product.type: "SUBSCRIPTION"`. A venda e o contrato avisam o mesmo pagamento: o contrato pago usa o id da venda (`currentSale.id`) e não duplica; contrato cancelado ou em atraso não muda nada. Como o id do contrato não vem em todos os eventos, a assinatura é identificada por comprador + produto.
+
+Fonte: [webhook](https://ajuda.greenn.com.br/pt-br/article/documentacao-webhook-greenn-cbbxsl/).
 
 ### Monetizze
 
-O payload traz `assinatura.codigo`, `status`, `data_assinatura` e `parcela`. Os eventos são 101 (ativa), 102 (inadimplente), 103 (cancelada) e 104 (aguardando pagamento).
+`assinatura.codigo` identifica; `parcela` e `data_assinatura` dão o ciclo a partir da 2ª cobrança. 101 é parcela paga. 102 (inadimplente), 103 (cancelada) e 104 (aguardando) não mudam a venda.
 
-**Lacuna no código de hoje:** 102 e 103 são gravados como `refunded`. Cancelar ou atrasar não é devolver dinheiro, e isso pode baixar o faturamento e inflar a taxa de reembolso. Resolver antes do MRR.
+Fonte: [webhook](https://apidoc.monetizze.com.br/webhook/index.html).
 
-### Greenn, Ticto, Guru e PerfectPay
+### Eduzz
 
-| Checkout | Indício |
-|---|---|
-| Greenn | `sale.subscription_id` (já gravado), `contract.id` (já gravado) e `product.period` em dias |
-| Ticto | `offer.is_subscription`, `offer.interval`, `offer.first_charge_price`; `subscriptions` já é gravado |
-| Guru | Só `dates.canceled_at` no payload que temos |
-| PerfectPay | Meio de pagamento 4 = `credit_card_recurrent` |
+`invoice_paid` com `contract.id` e item `billingType: "recurrence"`. O `contract` vem também em compra avulsa, por isso o item decide. O ciclo só existe nos eventos `contract_*`, que não são cobrança: na fatura, vale a FW-02. Parcelamento sem limite fica fora.
 
-Os payloads disponíveis são de venda avulsa, com esses campos vazios.
+Fonte: [OpenAPI](https://developers.eduzz.com/api/openapi).
+
+### Hotmart
+
+Cada renovação chega como `PURCHASE_APPROVED`. Assinatura em `data.subscription.subscriber.code`; `PURCHASE_COMPLETE` repete a transação e não duplica. **A confirmar com payload real:** `date_next_charge` na compra aprovada e se `transaction` muda a cada renovação.
+
+Fonte: [compra](https://developers.hotmart.com/docs/en/2.0.0/webhook/purchase-webhook/), lida pelo pacote [hotmart-webhooks](https://github.com/trichains/hotmart-webhooks) porque a página não abre sem navegador.
+
+### PayT
+
+`status: subscription_renewed` com pagamento `paid`. Marque "Assinatura Renovada" no postback. `subscription.code` identifica e `periodicity` traz "1 month", "7 day", "1 year". O token é a chave única, que chega em `integration_key`.
+
+Fonte: [payt-postback](https://github.com/ventuinha/payt-postback) (terceiros).
+
+### Guru
+
+A renovação chega como transação. Use o webhook de **vendas**: o de assinaturas e o de e-tickets são ignorados, porque o `id` deles não é de venda. **A confirmar:** os campos de `subscription`, que a central de ajuda não lista.
+
+Fonte: [webhooks](https://docs.digitalmanager.guru/configuracoes-gerais/webhook).
+
+### Kirvano
+
+A renovação não vira venda nova na Kirvano, e o `sale_id` se repete. O painel separa as cobranças juntando a data ao id (`<sale_id>:<data>`). Assinatura cancelada, atrasada ou expirada não muda a compra. **A confirmar com payload real:** `type: "RECURRING"`, `plan.charge_frequency` e o corpo de `SUBSCRIPTION_RENEWED`.
+
+Fonte: [API](https://docs.kirvano.com).
+
+### PagTrust
+
+Usa o leitor da Hotmart. **A confirmar** com payload real.
+
+### GG Checkout
+
+`subscription.renewed` pago entra no faturamento. A documentação não mostra id de assinatura nem ciclo, então não há MRR. O Secret chega em `x-secret` e em `Authorization: Bearer`.
+
+Fonte: [payload](https://docs.ggcheckout.com/help/vendedor/integracoes/webhooks/estrutura-do-payload).
+
+### Sem suporte
+
+- **Herospark:** os gatilhos de recorrência têm `recurrencyId`, `recurrencyAmount` e `recurrencyPeriod`, mas o usuário monta o corpo. Falta um exemplo preenchido.
+- **Doppus:** a API pública 4.0 não cita assinatura. **CartPanda** e **Yampi:** a documentação de webhook também não.
+- **Wiven, Frendz e Kavoo:** não achei documentação pública do webhook.
+
+Para qualquer um, basta um payload real de renovação.
 
 ## 6. Questões em aberto
 
 - **Período de teste:** não conta no MRR. Um card de "em teste" pode vir quando algum checkout usar.
 - **Cliente em dois checkouts:** com o mesmo e-mail, conta como um assinante e soma os dois valores.
-- **Moeda estrangeira:** precisa de cotação por data (PTAX), como as vendas.
+- **Moeda estrangeira:** precisa de cotação por data (PTAX), como as vendas. Hoje a assinatura fica fora e a tela avisa.
+- **Purchase na renovação:** os checkouts sem evento próprio ainda mandam. Parar em todos mudaria o que a Meta recebe hoje.
 
 ## 7. Checklist de testes de uma fonte
 
@@ -223,6 +318,7 @@ Os payloads disponíveis são de venda avulsa, com esses campos vazios.
 - [ ] Renovação atrasada até 5 dias não vira duas assinaturas
 - [ ] Reembolso e chargeback não geram trecho pago
 - [ ] Período de teste e ambiente de teste ficam fora
-- [ ] Ciclo desconhecido e lista incompleta devolvem `null`
+- [ ] Ciclo desconhecido não vira palpite; lista de API incompleta devolve `null`
+- [ ] Cancelamento e atraso não mudam a venda paga
 - [ ] Painel sem a fonte devolve `undefined`
 - [ ] Os números batem com a tela do checkout

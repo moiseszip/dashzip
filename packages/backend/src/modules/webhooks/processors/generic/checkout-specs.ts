@@ -49,8 +49,12 @@ export interface CheckoutSpec {
    * Purchase em todo webhook dessas plataformas).
    */
   approveWithoutStatus: boolean;
+  /** Só os eventos listados contam: os outros nomes parecidos com reembolso são ignorados. */
+  strictEvents?: boolean;
 
   externalId: string[];
+  /** Id que junta várias cobranças num pedido só (parcelas). */
+  orderId?: string[];
   email: string[];
   phone: string[];
   name: string[];
@@ -70,6 +74,8 @@ export interface CheckoutSpec {
   productId: string[];
   paymentMethod?: string[];
   soldAt?: string[];
+  /** A data vem sem fuso, no horário de Brasília. */
+  soldAtBrasilia?: boolean;
 
   utm: {
     source: string[];
@@ -225,7 +231,7 @@ export const CHECKOUT_SPECS: Record<string, CheckoutSpec> = {
     label: 'Assiny',
     eventPaths: ['event', 'event_name'],
     approvedEvents: ['approved_purchase'], // container
-    refundEvents: ['refunded_purchase', 'purchase_refunded', 'chargeback', 'chargeback_purchase'],
+    refundEvents: ['refunded_purchase', 'purchase_refunded', 'chargeback', 'chargeback_purchase', 'chargedback_purchase'],
     statusPaths: ['data.transaction.status', ...COMMON_STATUS],
     approveWithoutStatus: false,
     externalId: ['data.transaction.id'], // container
@@ -274,7 +280,7 @@ export const CHECKOUT_SPECS: Record<string, CheckoutSpec> = {
     label: 'AbacatePay',
     // Assinatura (data.checkout/payment) e checkout transparente (data.transparent).
     eventPaths: ['event'],
-    approvedEvents: ['subscription.completed', 'transparent.completed'],
+    approvedEvents: ['subscription.completed', 'subscription.renewed', 'transparent.completed'],
     refundEvents: ['transparent.refunded'],
     // transparent.pending / transparent.failed: avisos do próprio app (a AbacatePay não avisa Pix gerado);
     // o status decide entre pendente (PENDING) e recusada (EXPIRED, REFUSED, CANCELLED).
@@ -294,6 +300,35 @@ export const CHECKOUT_SPECS: Record<string, CheckoutSpec> = {
     soldAt: ['data.payment.updatedAt', 'data.checkout.updatedAt', 'data.transparent.updatedAt'],
     utm: utmUnder('data.checkout.metadata', 'data.payment.metadata', 'data.transparent.metadata'),
     indexer: ['data.checkout.metadata.sck', 'data.payment.metadata.sck', 'data.transparent.metadata.sck'],
+  },
+
+  asaas: {
+    platform: 'asaas',
+    label: 'Asaas',
+    // https://docs.asaas.com/docs/webhook-para-cobrancas
+    // No cartão, CONFIRMED vem na hora e RECEIVED quando o dinheiro cai: mesmo id, conta uma vez.
+    // Cobrança criada ou vencida fica de fora: a da assinatura nasce semanas antes do vencimento.
+    eventPaths: ['event'],
+    approvedEvents: ['PAYMENT_CONFIRMED', 'PAYMENT_RECEIVED'],
+    refundEvents: ['PAYMENT_REFUNDED', 'PAYMENT_CHARGEBACK_REQUESTED'],
+    statusPaths: [],
+    approveWithoutStatus: false,
+    strictEvents: true,
+    externalId: ['payment.id'],
+    orderId: ['payment.installment'],
+    // O webhook traz só o id do cliente (cus_...), sem nome, e-mail ou telefone.
+    email: [],
+    phone: [],
+    name: [],
+    amount: { paths: ['payment.value'], cents: false },
+    commission: { paths: ['payment.netValue'], cents: false },
+    productName: ['payment.description'],
+    productId: ['payment.paymentLink'],
+    paymentMethod: ['payment.billingType'],
+    soldAt: ['dateCreated'],
+    soldAtBrasilia: true,
+    utm: { source: [], medium: [], campaign: [], content: [], term: [] },
+    indexer: ['payment.externalReference'],
   },
 
   wiapy: {

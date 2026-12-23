@@ -57,6 +57,15 @@ export class GreennProcessor {
       };
     }
 
+    // O contrato repete a venda do período (currentSale). Contrato cancelado ou
+    // em atraso não devolve dinheiro: o reembolso chega como venda.
+    if (greennType === 'contract' && (currentStatus !== 'paid' || !payload.currentSale?.id)) {
+      return {
+        status: 200,
+        body: { success: true, ignored: true, reason: `Contrato "${currentStatus}" não altera a venda` },
+      };
+    }
+
     if (!authToken) {
       return {
         status: 401,
@@ -86,7 +95,7 @@ export class GreennProcessor {
     const workspaceId = integration.workspace_id;
     const status = APPROVED_STATUSES.has(currentStatus) ? 'approved' : 'refunded';
 
-    const sale = payload.sale || {};
+    const sale = payload.sale || payload.currentSale || {};
     const product = payload.product || {};
     const offer = payload.offer || {};
     const client = payload.client || {};

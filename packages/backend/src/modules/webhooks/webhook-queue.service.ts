@@ -19,6 +19,7 @@ import { GreennProcessor } from './processors/greenn.processor';
 import { MetaCapiService } from '../meta-capi/meta-capi.service';
 import { GenericCheckoutProcessor } from './processors/generic/generic-checkout.processor';
 import { GENERIC_PLATFORMS } from './processors/generic/checkout-specs';
+import { isRenewalEvent, readRecurringCharge } from './recurring-readers';
 import { debugContext } from '../debug/debug-context';
 import {
   extractTrackingRef,
@@ -119,6 +120,7 @@ export class WebhookQueueService {
       trackingRef: extractTrackingRef(data.rawBody ?? JSON.stringify(data.body ?? {})),
       approvedSaleIds: [],
       notificationSaleIds: [],
+      recurring: readRecurringCharge(data.platform, data.body),
     };
     return webhookContext.run(ctx, async () => {
       const result = await this.dispatchDirect(data);
@@ -127,7 +129,9 @@ export class WebhookQueueService {
         : undefined;
       const trace = debugContext.getStore();
       trace?.variable('Indexador encontrado no corpo', ctx.trackingRef ?? 'nenhum (stl_<sessão> não veio no webhook)');
-      if (ctx.approvedSaleIds.length > 0) {
+      if (ctx.recurring) trace?.variable('Assinatura', ctx.recurring);
+      const renewal = isRenewalEvent(data.platform, data.body);
+      if (ctx.approvedSaleIds.length > 0 && !renewal) {
         await this.metaCapi.sendPurchases(ctx.approvedSaleIds);
       } else if (trace) {
         trace.event('Sem Purchase');
@@ -137,6 +141,8 @@ export class WebhookQueueService {
           detail:
             result.status >= 400
               ? `O processor recusou o webhook (HTTP ${result.status}).`
+              : renewal && ctx.approvedSaleIds.length > 0
+                ? 'Renovação de assinatura: entra no faturamento, mas não é uma compra nova para a Meta.'
               : 'Nenhuma venda aprovada nova neste webhook (pendente, reembolso, produto ignorado ou reentrega).',
         });
       }
