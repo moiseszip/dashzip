@@ -12,7 +12,8 @@ import type { TrackingPlatform } from '@/lib/trackingPlatforms';
  * e o ID cabem no mesmo parâmetro sem atrapalhar a atribuição.
  *
  * Nas plataformas em que o indexador vai no utm_term, o padrão não leva
- * utm_term: o código da página o ocupa com o indexador.
+ * utm_term: o código da página o ocupa com o indexador. Com vários checkouts
+ * no painel, só quando todos são assim.
  */
 const UTM_BASE =
   'utm_source=FB&utm_campaign={{campaign.name}}|{{campaign.id}}&utm_medium={{adset.name}}|{{adset.id}}&utm_content={{ad.name}}|{{ad.id}}';
@@ -25,9 +26,14 @@ const PARAMETROS = [
   { chave: 'utm_term', leva: 'Posicionamento (feed, stories, reels)' },
 ];
 
-export function UtmPatternStep({ platform }: { platform: TrackingPlatform | null }) {
+export function UtmPatternStep({ platforms }: { platforms: TrackingPlatform[] }) {
   const [copied, setCopied] = useState(false);
-  const termIsIndexer = platform?.param === 'utm_term';
+  // Só sai sem utm_term quando todos os checkouts do painel o usam para o
+  // indexador. Com outro checkout junto, o posicionamento ainda vale para as
+  // ofertas dele, e nos links da Wiapy (Yampi, Doppus) o código troca o valor.
+  const termOwners = platforms.filter((p) => p.param === 'utm_term');
+  const termIsIndexer = termOwners.length > 0 && termOwners.length === platforms.length;
+  const termShared = termOwners.length > 0 && !termIsIndexer;
   const pattern = termIsIndexer ? UTM_BASE : UTM_BASE + UTM_TERM;
   const parametros = termIsIndexer ? PARAMETROS.filter((p) => p.chave !== 'utm_term') : PARAMETROS;
 
@@ -68,11 +74,18 @@ export function UtmPatternStep({ platform }: { platform: TrackingPlatform | null
 
       {termIsIndexer && (
         <p className="text-xs text-muted-foreground">
-          Sem <code className="font-mono text-foreground">utm_term</code>: na {platform?.name} ele leva o indexador da
-          visita, que o código da página preenche.
+          Sem <code className="font-mono text-foreground">utm_term</code>: na {termOwners.map((p) => p.name).join(' e ')}{' '}
+          ele leva o indexador da visita, que o código da página preenche.
         </p>
       )}
-      {platform?.id === 'hotmart' && (
+      {termShared && (
+        <p className="text-xs text-muted-foreground">
+          Com o <code className="font-mono text-foreground">utm_term</code>: ele guarda o posicionamento das outras
+          ofertas. Nos links da {termOwners.map((p) => p.name).join(' e ')} o código da página o troca pelo indexador da
+          visita.
+        </p>
+      )}
+      {platforms.some((p) => p.id === 'hotmart') && (
         <p className="text-xs text-muted-foreground">
           A Hotmart não devolve as UTMs no webhook. O código da página copia as UTMs para o{' '}
           <code className="font-mono text-foreground">xcod</code> do link do checkout, e é de lá que o painel lê o

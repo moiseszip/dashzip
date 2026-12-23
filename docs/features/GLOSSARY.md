@@ -12,7 +12,7 @@ Termos usados em toda a documentacao do Dash.zip.
 | **Gasto com Anuncios** | Total investido em anuncios Facebook Ads no periodo | `SUM(spend) FROM daily_ad_spend` |
 | **Faturamento Liquido** | Receita apos descontar o gasto com anuncios | `Faturamento Bruto - Gasto com Anuncios` |
 | **Lucro** | Resultado final apos todas as deducoes | `Faturamento Bruto - Gasto com Anuncios - Despesas - Custos da Empresa + Outras Receitas` |
-| **ROAS** | Return on Ad Spend — retorno sobre investimento em anuncios | `Faturamento Bruto / Gasto com Anuncios` |
+| **ROAS** | Return on Ad Spend — retorno das vendas de anuncio sobre o investimento | `Faturamento de Anuncios / (Gasto com Anuncios + IOF)`. Desde 11/12/2026; antes era o bruto total ÷ gasto |
 | **CPA** | Cost Per Acquisition — custo por venda | `Gasto com Anuncios / Quantidade de Vendas Aprovadas` |
 | **ROI** | Return on Investment | `(Faturamento Liquido / Gasto com Anuncios) * 100` |
 | **Taxa de Reembolso** | Percentual de vendas reembolsadas | `(Reembolsos / Aprovadas) * 100%` |
@@ -24,8 +24,8 @@ Termos usados em toda a documentacao do Dash.zip.
 |-------|-----------|
 | **Last Click** | Modelo de atribuicao que credita a venda ao ultimo anuncio clicado, baseado no ad_id extraido dos parametros UTM da venda |
 | **Meta Attribution** | Modelo de atribuicao reportado pelo pixel do Facebook, baseado em conversoes registradas pela plataforma Meta |
-| **Venda Paga** | Venda que possui `campaign_id` (foi atribuida a um anuncio) |
-| **Venda Organica** | Venda sem `campaign_id` ou com `utm_source = 'organico'` |
+| **Venda de Anuncio** | Pedido aprovado que casa com um anuncio, conjunto ou campanha das contas de anuncio do painel (regra de Campanhas, RN-01 a RN-05: sessao casada, UTMs da venda, `ad_id`) ou que veio da automacao de DM de um anuncio (`utm_medium` comecando por `dm-anuncio`, `dm-ads`). Soma em **Faturamento de Anuncios** |
+| **Venda Organica** | Todo pedido aprovado que nao e venda de anuncio, inclusive o que tem sinal de anuncio sem campanha conhecida (meio **Anuncio nao atribuido**). Soma em **Faturamento Organico** = bruto − faturamento de anuncios |
 | **Rematch** | Processo de re-associar vendas que chegaram sem atribuicao a anuncios sincronizados posteriormente |
 | **ad_id** | Identificador numerico do anuncio Facebook, extraido de `utm_content` ou `utm_term` |
 

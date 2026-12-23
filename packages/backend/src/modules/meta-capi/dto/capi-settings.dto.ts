@@ -1,5 +1,5 @@
-import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
-import { TRACKING_PARAMS } from '../meta-capi.service';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
+import { MAX_TRACKING_PLATFORMS, PLATFORM_PARAM, TRACKING_PARAMS } from '../../tracking/checkout-routing';
 
 export class CapiWorkspaceQueryDto {
   @IsUUID()
@@ -22,6 +22,13 @@ export class UpdateCapiSettingsDto {
   @IsOptional()
   @IsIn(TRACKING_PARAMS as unknown as string[])
   tracking_param?: string;
+
+  /** Os checkouts do painel. Substitui tracking_platform e tracking_param. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_TRACKING_PLATFORMS)
+  @IsIn(Object.keys(PLATFORM_PARAM), { each: true, message: 'Checkout desconhecido na lista' })
+  tracking_platforms?: string[];
 
   /** Só o host: track.loja.com.br. */
   @IsOptional()

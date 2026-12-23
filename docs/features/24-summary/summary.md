@@ -44,10 +44,10 @@ A primeira opção do seletor reúne os painéis da conta autenticada. O menu da
 |---|-------|----------|--------------------|
 | RN-01 | Mesma régua | Bruto, líquido, taxas, impostos, custo de produto | `salesTotals` do Resultado, com faturamento líquido após as taxas do checkout e antes do imposto sobre venda |
 | RN-02 | Lucro | — | faturamento líquido − CMV − imposto sobre venda − gasto em anúncios − IOF. Taxas extras e despesas seguem disponíveis como indicadores separados. |
-| RN-03 | ROI, margem e ROAS | Base conhecida e diferente de zero | ROI = (faturamento líquido − imposto sobre venda) ÷ (gasto em anúncios + IOF). Margem = lucro ÷ faturamento líquido. ROAS = bruto ÷ gasto. Cada razão fica indisponível com denominador zero. |
+| RN-03 | ROI, margem e ROAS | Base conhecida e diferente de zero | ROI = (faturamento líquido − imposto sobre venda) ÷ (gasto em anúncios + IOF). Margem = lucro ÷ faturamento líquido. ROAS = faturamento de anúncios ÷ (gasto em anúncios + IOF), ver RN-21. Cada razão fica indisponível com denominador zero. |
 | RN-04 | Gasto | Contas ativas do painel | Totais do nível conta de Campanhas (PTAX por dia, custo sobre mídia por regra) |
 | RN-05 | Filtro de produto e plataforma | Pedido com alguma linha do produto ou do checkout | O pedido entra inteiro (o bump acompanha). O gasto **não** é filtrado por produto, igual à UTMify |
-| RN-06 | Filtro de conta | `accountIds` | Filtra o gasto e as métricas de mídia. As vendas não mudam |
+| RN-06 | Filtro de conta | `accountIds` | Filtra o gasto e as métricas de mídia. O faturamento bruto não muda; o faturamento de anúncios (e o ROAS) conta só os pedidos das contas selecionadas |
 | RN-07 | Origem e posicionamento | `byUtmSource`, `byUtmTerm` | Usa a sessão casada primeiro. Remove o lead da UTMify (`…jLj…`) do `utm_source` e ignora `stl_…` no `utm_term` |
 | RN-08 | Pix | `pixConversion` | Pedidos Pix pagos (aprovados, reembolsados ou chargeback) ÷ todos os pedidos Pix do período |
 | RN-09 | Reembolso | `refundRate` | Pedidos reembolsados ÷ (aprovados + reembolsados + chargeback) |
@@ -62,6 +62,7 @@ A primeira opção do seletor reúne os painéis da conta autenticada. O menu da
 | RN-19 | Taxa de aprovação | `approvalRate` | Por meio de pagamento (Cartão de crédito, Cartão de débito, Pix, Boleto, sempre nessa ordem): pedidos aprovados ÷ pedidos gerados do meio no período. Aprovado inclui os que depois foram reembolsados ou tiveram chargeback (foram pagos). Gerado = aprovado + pendente + recusado + reembolsado + chargeback. Sem pedido do meio, `rate` = `null` e a tela mostra "—". O meio vem de `approvalMethod`, que separa débito (`debit`, `débito`) de crédito; `normalizePaymentMethod` continua juntando os dois em `credit_card` porque é a chave das regras de taxa do checkout. Segue período e filtros de produto/checkout como os demais. Só tem sentido com os pedidos não pagos gravados (ver `08-webhook-processing`): antes de 23/11/2026 a Wiapy só mandava `payment_paid`, então pedidos anteriores dão 100% |
 | RN-18 | Cor de ganho/perda | Lucro e Margem (pelo sinal), ROI e ROAS (contra 1) | Verde (`text-success`) acima, vermelho (`text-destructive`) abaixo, cor normal no empate ou sem dado. Vale também para a série Lucro dos gráficos. A seta da comparação com o período anterior segue a regra de melhor/pior, separada. ROI aparece sem o "x"; ROAS mantém |
 | RN-19 | Ajuda dos cards | Ícone de informação ao lado do nome | Ao passar o mouse, tocar ou acionar pelo teclado, mostra o significado e a fórmula ou a origem do dado. |
+| RN-21 | Anúncio × orgânico | `adRevenue`, `organicRevenue`, `roas` | Venda de anúncio = pedido aprovado que casa com um objeto das contas selecionadas (mesma atribuição de Campanhas, com a hierarquia que a leitura do gasto já traz, sem chamada extra à Meta) ou que veio da DM de anúncio (`utm_medium` `dm-anuncio`, `dm-ads`…). Orgânico = bruto − anúncios. Segue os filtros de conta, produto e plataforma. Se a Meta não devolver alguma conta selecionada, os três cards ficam `null` |
 | RN-20 | Dia da semana e hora | `byDayOfWeek`, `byHour` | Pedidos aprovados e faturamento pelo dia da semana (sempre os 7, de domingo a sábado) e pela hora (sempre as 24) no fuso do painel; sem venda = zero. No gráfico, o dia aparece abreviado (Dom…Sáb) e a dica abre ao passar o mouse ou ao tocar na coluna |
 | RN-22 | Assinante | Cards de `recurrence` | Cliente (e-mail) com assinatura paga naquele instante. Pix gerado e nunca pago não conta. A Wiapy não informa a data do cancelamento, então a assinatura encerrada vale até o fim do último período pago. Renovação com até 5 dias de atraso conta como contínua depois de paga; enquanto não paga, o assinante está fora da base |
 | RN-23 | MRR | `mrr`, `arr`, `activeSubscribers`, `recurrenceArpu` | Foto da base no fim do período (agora, se ele inclui hoje). Soma do valor cobrado, antes das taxas, por mês: trimestral ÷ 3, semestral ÷ 6, anual ÷ 12. Order bump na primeira cobrança não entra. `mrrToday` é o MRR das assinaturas que começaram hoje, qualquer que seja o período, e não tem comparação |
@@ -87,8 +88,12 @@ Pela regra dela, o número muda com o período: em "Hoje", o MRR seria só o que
 ### Origem das vendas
 
 - **Canal** identifica a plataforma, por exemplo Facebook, Instagram, Google ou App. Usa primeiro os sinais da sessão da venda e depois as UTMs gravadas no pedido.
-- **Meio de origem** reconhece etiquetas como `linknabio`, `cpc`, `dm`, `googlesearch`, `app-interno` e `app`. Também reconhece anúncios pelos sinais de clique do Google e do padrão de UTMs pagas, que pode carregar o conjunto em `utm_medium`. Um posicionamento Meta conhecido em `utm_term` ajuda a identificar a plataforma. Tags de sessão `stl_…` ficam fora da classificação.
+- **Meio de origem** reconhece etiquetas como `linknabio`, `cpc`, `dm` (e qualquer variação que comece com `dm`, como `dm-story`), `organico`, `googlesearch`, `app-interno` e `app`. `dm-anuncio` e `dm-ads` viram **DM de anúncio** e contam como venda de anúncio. Também reconhece anúncios pelos sinais de clique do Google e do padrão de UTMs pagas, que pode carregar o conjunto em `utm_medium`. Um posicionamento Meta conhecido em `utm_term` ajuda a identificar a plataforma. Tags de sessão `stl_…` ficam fora da classificação.
 - Para marcar, por exemplo, o link da bio do Instagram, use `utm_source=instagram&utm_medium=linknabio`. Para um link interno do app, use `utm_source=app&utm_medium=app-interno`; o par legado com só `utm_medium=app` (ex.: loja interna que envia `utm_source=organico`) também classifica como canal **App** e meio **App interno**. Anúncios com o legado `utm_source=FB` sem posicionamento nem referência de Facebook ou Instagram aparecem como **Meta (sem plataforma)** quando há sinal de anúncio. Os demais casos sem evidência aparecem como **Canal não identificado** ou **Meio não identificado**. Cada pedido conta uma vez em cada card.
+
+- **CPC / Ads** é exatamente o pedido atribuído a um objeto das contas do painel (RN-21), o mesmo que entra no ROAS. Pedido com sinal de anúncio (ID, `gclid`, `utm_medium=cpc`) que não casa com as contas aparece como **Anúncio não atribuído**. Sem a hierarquia da Meta, o card volta à leitura só pelas UTMs.
+- Quando a marcação `utm_medium=sem-utm` (com `utm_source=direto` ou o do link, como `FB`) é a única pista do meio, o canal aparece como **Sem referência** e o meio como **Acesso sem UTM**. Essa marcação indica que a página não detectou a origem do acesso. Os sinais reconhecidos da sessão ou do pedido têm prioridade.
+- A Wiapy marca a recuperação de carrinho por WhatsApp com `utm_source=wiapy&utm_medium=whatsapp&utm_campaign=abandoned_cart`. O canal é **WhatsApp** e o meio é **Recuperação de carrinho**.
 
 ## 4. Modelo de Dados
 
@@ -134,7 +139,7 @@ interface SeriesPoint { label: string; [metric: string]: string | number | null 
 
 | Categoria | Cards |
 |---|---|
-| `general` | `grossRevenue`, `netRevenue`, `spend`, `profit` (BRL); `roi`, `roas` (ratio); `margin` (pct); `cpa` (BRL) |
+| `general` | `grossRevenue`, `netRevenue`, `spend`, `profit` (BRL); `roi`, `roas` (ratio); `adRevenue`, `organicRevenue` (BRL); `margin` (pct); `cpa` (BRL) |
 | `sales` | `sales` (int); `avgTicket` = ARPU (BRL); `pendingSales` (int); `pendingRevenue` (BRL); `pixConversion`, `refundRate` (pct); `refundedRevenue` (BRL); `chargebackRate` (pct) |
 | `recurrence` | `mrr`, `mrrToday`, `arr` (BRL); `activeSubscribers`, `newSubscribers` (int); `churnRate` (pct); `churnValue` (BRL); `churnLogo` (int); `recurrenceArpu` (BRL); `planTakeRate` (pct). Fora do layout padrão: entram por **Personalizar → Adicionar card → Assinaturas** |
 | `costs` | `fees`, `taxes`, `mediaTax`, `productCosts`, `expenses` (BRL) |
@@ -230,6 +235,7 @@ As chaves das colunas são as da tela (os campos de `CampaignRow`). O backend n�
 - [x] Vendas por dia da semana com os 7 dias e por hora com as 24 (`summary.spec.ts`)
 - [x] Origem e posicionamento pela sessão, sem `jLj` e sem `stl_`
 - [x] Gasto indisponível deixa lucro e ROI em `null`
+- [x] Anúncio × orgânico: atribuído pela UTM e pela sessão, DM de anúncio, anúncio de outra conta, Meta indisponível e IOF desconhecido (`summary.spec.ts`)
 - [x] Período anterior de mesmo tamanho
 - [x] Layout padrão válido, item desconhecido e repetido recusados; validação das colunas
 - [x] Layout v2 (posição, tamanho, sobreposição, campos) e v1 aceitos; migração v1 → v2 (`summary.spec.ts` e `lib/summaryLayout.test.ts`)

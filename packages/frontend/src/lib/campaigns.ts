@@ -221,7 +221,7 @@ export const COLUMNS: ColumnDef[] = [
   { key: 'grossRevenue', label: 'Faturamento', kind: 'money', defaultVisible: true },
   { key: 'netRevenue', label: 'Líquido', kind: 'money', defaultVisible: false, hint: 'Faturamento após as taxas do checkout' },
   { key: 'profit', label: 'Lucro', kind: 'money', defaultVisible: true },
-  { key: 'roas', label: 'ROAS', kind: 'ratio', defaultVisible: true },
+  { key: 'roas', label: 'ROAS', kind: 'ratio', defaultVisible: true, hint: 'Faturamento bruto atribuído ÷ (gasto em anúncios + IOF)' },
   { key: 'roi', label: 'ROI', kind: 'decimal', defaultVisible: false, hint: '(Faturamento líquido − imposto sobre venda) ÷ (gasto em anúncios + IOF)' },
   { key: 'margin', label: 'Margem', kind: 'pct', defaultVisible: true, hint: 'Lucro ÷ faturamento líquido' },
   { key: 'cpa', label: 'CPA', kind: 'money', defaultVisible: true },

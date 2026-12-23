@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+.git
+.claude
+.vercel
+.turbo
+.setup
+docs
+supabase
+Containers

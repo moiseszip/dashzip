@@ -9405,6 +9405,80 @@ $$;
 
 REVOKE ALL ON FUNCTION public.reorder_workspaces(uuid, uuid[]) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.reorder_workspaces(uuid, uuid[]) TO service_role;
+
+
+-- >>>>>>>>>>>>>>>>>>>> 20261206120000_workspace_delete_cascade.sql <<<<<<<<<<<<<<<<<<<<
+
+-- Remove os dados que pertencem ao painel na mesma operação de exclusão.
+ALTER TABLE public.sales
+  DROP CONSTRAINT sales_workspace_id_fkey,
+  ADD CONSTRAINT sales_workspace_id_fkey
+    FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+ALTER TABLE public.campaigns
+  DROP CONSTRAINT campaigns_workspace_id_fkey,
+  ADD CONSTRAINT campaigns_workspace_id_fkey
+    FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+ALTER TABLE public.ad_sets
+  DROP CONSTRAINT ad_sets_workspace_id_fkey,
+  ADD CONSTRAINT ad_sets_workspace_id_fkey
+    FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+ALTER TABLE public.ads
+  DROP CONSTRAINT ads_workspace_id_fkey,
+  ADD CONSTRAINT ads_workspace_id_fkey
+    FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+ALTER TABLE public.daily_ad_spend
+  DROP CONSTRAINT daily_ad_spend_workspace_id_fkey,
+  ADD CONSTRAINT daily_ad_spend_workspace_id_fkey
+    FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+ALTER TABLE public.checkout_integrations
+  DROP CONSTRAINT checkout_integrations_workspace_id_fkey,
+  ADD CONSTRAINT checkout_integrations_workspace_id_fkey
+    FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+ALTER TABLE public.facebook_connections
+  DROP CONSTRAINT facebook_connections_workspace_id_fkey,
+  ADD CONSTRAINT facebook_connections_workspace_id_fkey
+    FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+ALTER TABLE public.company_costs
+  DROP CONSTRAINT company_costs_workspace_id_fkey,
+  ADD CONSTRAINT company_costs_workspace_id_fkey
+    FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+ALTER TABLE public.sync_schedules
+  DROP CONSTRAINT sync_schedules_workspace_id_fkey,
+  ADD CONSTRAINT sync_schedules_workspace_id_fkey
+    FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+ALTER TABLE public.sync_logs
+  DROP CONSTRAINT sync_logs_workspace_id_fkey,
+  ADD CONSTRAINT sync_logs_workspace_id_fkey
+    FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+ALTER TABLE public.processing_jobs
+  DROP CONSTRAINT processing_jobs_workspace_id_fkey,
+  ADD CONSTRAINT processing_jobs_workspace_id_fkey
+    FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+-- Mantém vendas que referenciam conjuntos ou anúncios removidos, como já ocorre para campanhas.
+ALTER TABLE public.sales
+  DROP CONSTRAINT sales_ad_set_id_fkey,
+  ADD CONSTRAINT sales_ad_set_id_fkey
+    FOREIGN KEY (ad_set_id) REFERENCES public.ad_sets(id) ON DELETE SET NULL,
+  DROP CONSTRAINT sales_ad_internal_id_fkey,
+  ADD CONSTRAINT sales_ad_internal_id_fkey
+    FOREIGN KEY (ad_internal_id) REFERENCES public.ads(id) ON DELETE SET NULL;
+
+-- Os IDs legados deixam de receber tracking quando o painel de destino é excluído.
+ALTER TABLE public.workspaces
+  DROP CONSTRAINT workspaces_redirect_same_owner_fk,
+  ADD CONSTRAINT workspaces_redirect_same_owner_fk
+    FOREIGN KEY (redirect_workspace_id, user_id) REFERENCES public.workspaces(id, user_id) ON DELETE CASCADE;
 -- Conexão OAuth com a Wiapy por painel (docs/features/07-integrations/wiapy.md). Aditiva.
 --
 -- Guarda só a credencial: as vendas da Wiapy são lidas na hora, nunca gravadas.
@@ -9448,6 +9522,23 @@ REVOKE ALL ON public.wiapy_connections, public.wiapy_oauth_states FROM anon, aut
 -- Coordena a renovação OAuth da Wiapy entre instâncias do backend.
 ALTER TABLE IF EXISTS public.wiapy_connections
   ADD COLUMN IF NOT EXISTS refresh_lease_until timestamptz;
+
+-- Vários checkouts no mesmo painel (ex.: uma oferta na Wiapy e outra na Kiwify).
+-- O tracker.js escolhe o parâmetro do indexador pelo domínio do link; num
+-- checkout de domínio próprio usa os parâmetros de todas as plataformas da
+-- lista. tracking_platform e tracking_param seguem com o primeiro da lista,
+-- para quem ainda lê o checkout único.
+ALTER TABLE public.workspaces
+  ADD COLUMN IF NOT EXISTS tracking_platforms text[] NOT NULL DEFAULT '{}';
+
+ALTER TABLE public.workspaces DROP CONSTRAINT IF EXISTS workspaces_tracking_platforms_check;
+ALTER TABLE public.workspaces ADD CONSTRAINT workspaces_tracking_platforms_check
+  CHECK (cardinality(tracking_platforms) <= 10);
+
+UPDATE public.workspaces
+   SET tracking_platforms = ARRAY[tracking_platform]
+ WHERE tracking_platform IS NOT NULL
+   AND cardinality(tracking_platforms) = 0;
 
 -- ==================== 20261223150000_asaas.sql ====================
 -- Asaas como checkout: libera a plataforma no cadastro da integração.

@@ -4,7 +4,7 @@ import { EncryptionService } from '../../shared/services/encryption.service';
 import { SupabaseService } from '../../shared/services/supabase.service';
 import { WorkspaceTimezoneService } from '../../shared/services/workspace-timezone.service';
 import { DEFAULT_TIMEZONE, dayRangeUtc, isValidTimezone } from '../../shared/helpers/timezone';
-import { sumMetrics } from '../campaigns/campaign-attribution';
+import { Hierarchy, sumMetrics } from '../campaigns/campaign-attribution';
 import { CampaignsService } from '../campaigns/campaigns.service';
 import { MetaGraphClient } from '../campaigns/meta-graph.client';
 import { expenseOccurrences, sumOccurrences } from '../finance/expenses';
@@ -42,8 +42,30 @@ interface Connection {
 const accountIdOf = (id: string) => `act_${id.replace(/^act_/, '')}`;
 const NO_MEDIA: MediaInput = {
   spend: null, mediaTax: null, impressions: null, clicks: null, landingPageViews: null,
-  initiateCheckouts: null, spendByHour: null, spendByDay: null,
+  initiateCheckouts: null, spendByHour: null, spendByDay: null, hierarchy: null,
 };
+
+/** Só os objetos das contas pedidas (o filtro de conta do Resultado). */
+function hierarchyFor(hierarchy: Hierarchy, accounts?: ReadonlySet<string>): Hierarchy {
+  if (!accounts) return hierarchy;
+  const keep = <V extends { accountId: string }>(map: Map<string, V>) =>
+    new Map([...map].filter(([, value]) => accounts.has(value.accountId)));
+  return { ads: keep(hierarchy.ads), adsets: keep(hierarchy.adsets), campaigns: keep(hierarchy.campaigns) };
+}
+
+/** Une as hierarquias dos painéis; basta uma indisponível para a união também ficar. */
+function mergeHierarchies(parts: (Hierarchy | null | undefined)[]): Hierarchy | null | undefined {
+  const known = parts.filter((part) => part !== undefined);
+  if (!known.length) return undefined;
+  if (known.some((part) => part === null)) return null;
+  const merged: Hierarchy = { ads: new Map(), adsets: new Map(), campaigns: new Map() };
+  for (const part of known as Hierarchy[]) {
+    for (const [id, value] of part.ads) merged.ads.set(id, value);
+    for (const [id, value] of part.adsets) merged.adsets.set(id, value);
+    for (const [id, value] of part.campaigns) merged.campaigns.set(id, value);
+  }
+  return merged;
+}
 
 /** Une as assinaturas dos painéis (dois painéis podem usar a mesma conta); basta um indisponível para a união também ficar. */
 function mergeSubscriptions(parts: (Subscription[] | null | undefined)[]): Subscription[] | null | undefined {
@@ -65,6 +87,7 @@ function combineMedia(parts: MediaInput[]): MediaInput {
     landingPageViews: sumKnown(parts.map((p) => p.landingPageViews)),
     initiateCheckouts: sumKnown(parts.map((p) => p.initiateCheckouts)),
     spendByDay: parts.every((p) => p.spendByDay !== null) ? daily : null,
+    hierarchy: mergeHierarchies(parts.map((p) => p.hierarchy)),
     spendByHour: parts.every((p) => p.spendByHour !== null)
       ? Array.from({ length: 24 }, (_, hour) => parts.reduce((sum, p) => sum + (p.spendByHour?.[hour] ?? 0), 0))
       : null,
@@ -195,7 +218,8 @@ export class SummaryService {
     const exchangeRate = (currency: string, day: string) => (currency === 'BRL' ? 1 : currency === 'USD' ? usdRateForDay(quotes, day) : null);
 
     const [sessions, tracking] = await Promise.all([
-      withCharts && !checkoutOnly ? this.readSessions(storedIds(sales.map((s) => s.id))) : Promise.resolve(new Map<string, SessionUtms>()),
+      // As sessões também atribuem o pedido a um anúncio (ROAS), então vêm mesmo sem gráficos.
+      !checkoutOnly ? this.readSessions(storedIds(sales.map((s) => s.id))) : Promise.resolve(new Map<string, SessionUtms>()),
       checkoutOnly ? { sessions: null, checkoutClicks: null, matchedSales: null } : this.tracking(workspaceId, since, until, sales, timeZone),
     ]);
     const expensesBRL = sumOccurrences(expenseOccurrences(expenses, since, until));
@@ -293,7 +317,7 @@ export class SummaryService {
     rate: (currency: string, day: string) => number | null, warnings: string[], withSeries: boolean, overviewTimezone?: string,
   ): Promise<MediaInput> {
     const wanted = accountIds?.length ? new Set(accountIds.map(accountIdOf)) : undefined;
-    const objects = await this.campaigns.objects(
+    const objects = await this.campaigns.objectsWithHierarchy(
       workspaceId, { level: 'account', since, until }, 'dashboard', [],
       overviewTimezone && wanted ? { accountIds: wanted, timeZone: overviewTimezone } : undefined,
     );
@@ -309,6 +333,9 @@ export class SummaryService {
       initiateCheckouts: rows.length ? totals.initiateCheckouts : 0,
       spendByHour: null,
       spendByDay: null,
+      // Conta pedida que a Meta não devolveu: não dá para saber quais vendas são de anúncio.
+      hierarchy: objects.accountErrors.some((error) => !wanted || wanted.has(error.accountId))
+        ? null : hierarchyFor(objects.hierarchy, wanted),
     };
     if (overviewTimezone && objects.accountErrors.length) return { ...NO_MEDIA };
     if (overviewTimezone && result.spend === null) warnings.push('Gasto em reais indisponível para alguma conta.');
@@ -404,7 +431,7 @@ export class SummaryService {
     const size = 500;
     for (let offset = 0; offset <= 25_000; offset += size) {
       const { data, error } = await db.from('sales')
-        .select('id,external_id,order_external_id,checkout_integration_id,amount,currency,status,sold_at,metadata,payment_method,product_name,customer_country,customer_state,customer_email,customer_doc,customer_phone,utm_source,utm_medium,utm_content,utm_term,ad_id,session_id')
+        .select('id,external_id,order_external_id,checkout_integration_id,amount,currency,status,sold_at,metadata,payment_method,product_name,customer_country,customer_state,customer_email,customer_doc,customer_phone,utm_source,utm_medium,utm_campaign,utm_content,utm_term,ad_id,session_id')
         .eq('workspace_id', workspaceId)
         .gte('sold_at', range.from).lt('sold_at', range.to)
         .order('sold_at', { ascending: true }).order('id', { ascending: true })
@@ -420,7 +447,7 @@ export class SummaryService {
     const result = new Map<string, SessionUtms>();
     const db = this.supabase.getClient();
     for (let index = 0; index < saleIds.length; index += 200) {
-      const { data, error } = await db.from('tracking_sessions').select('sale_id,utm_source,utm_medium,utm_content,utm_term,ad_id,gclid,referrer').in('sale_id', saleIds.slice(index, index + 200));
+      const { data, error } = await db.from('tracking_sessions').select('sale_id,utm_source,utm_medium,utm_campaign,utm_content,utm_term,ad_id,gclid,referrer').in('sale_id', saleIds.slice(index, index + 200));
       if (error) throw new InternalServerErrorException('Não foi possível ler as sessões das vendas.');
       for (const row of data ?? []) if (row.sale_id) result.set(row.sale_id, row);
     }

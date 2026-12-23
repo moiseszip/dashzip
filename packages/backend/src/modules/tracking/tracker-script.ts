@@ -1,3 +1,5 @@
+import { CHECKOUT_HOSTS } from './checkout-routing';
+
 /**
  * O tracker.js que roda na página de vendas do cliente — o "container web"
  * deste GTM simplificado.
@@ -20,6 +22,12 @@
  *     trk ou utm_term): na URL da página, nos links e nos formulários de
  *     checkout. A plataforma o devolve no webhook, e é ele que liga a compra à
  *     visita — o papel do Stape Store nos containers do sGTM.
+ *   - Vários checkouts no mesmo painel (HOSTS, checkout-routing.ts, que também
+ *     gera a lista de domínios reconhecidos como checkout): o domínio
+ *     do link diz a plataforma e o parâmetro (pay.kiwify → sck, Wiapy →
+ *     utm_term). Domínio próprio de checkout, que não diz nada, e a URL da
+ *     página levam o indexador em todos os parâmetros dos checkouts do painel
+ *     (IDX).
  *   - Todos os parâmetros da URL de chegada (_stl_qs, 7 dias) seguem para o
  *     checkout, não só as UTMs. Links que aparecem depois do carregamento são
  *     decorados por um MutationObserver.
@@ -31,7 +39,8 @@
  *   - Com PIXEL configurado, carrega o pixel do Meta e dispara PageView e
  *     InitiateCheckout no navegador com o mesmo event_id da CAPI: o Meta
  *     deduplica pelo event_id.
- *   - Hotmart (XCOD_UTM): as UTMs da chegada vão também no xcod.
+ *   - Hotmart (domínio hotmart, ou XCOD_UTM em domínio próprio): as UTMs da
+ *     chegada vão também no xcod.
  *   - page_exit ao sair, com o tempo na página.
  *   - Aba Hotjar: a rolagem leva também o tempo com a página visível (`ts`),
  *     e a saída sempre manda o `hm`. Etapa de quiz é evento próprio:
@@ -60,7 +69,9 @@
 
 const SOURCE = `(function (w, d) {
   'use strict';
-  var TID = __TID__, ENDPOINT = __ENDPOINT__, PARAM = __PARAM__, PIXEL = __PIXEL__, XCOD_UTM = __XCOD_UTM__;
+  var TID = __TID__, ENDPOINT = __ENDPOINT__, IDX = __PARAMS__, PIXEL = __PIXEL__, XCOD_UTM = __XCOD_UTM__;
+  var HOSTS = __HOSTS__, hk, names = [];
+  for (hk in HOSTS) if (HOSTS.hasOwnProperty(hk)) names.push(HOSTS[hk]);
   var n = w.navigator || {};
   // dashzip() é o nome oficial; sentinel() segue como apelido dos snippets antigos.
   var pending = ((w.dashzip && w.dashzip.q) || []).concat((w.sentinel && w.sentinel.q) || []);
@@ -87,7 +98,7 @@ const SOURCE = `(function (w, d) {
 
   var YEAR = 31536000, SESSION = 1800, UTM_TTL = 604800, FB_TTL = 7776000, DBG_TTL = 3600;
   var PARAMS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'gclid', 'ad_id'];
-  var CHECKOUT = /(hotmart|kiwify|kirvano|perfectpay|payt|cakto|hub\\.la|hubla|ticto|cartpanda|ggcheckout|lastlink|eduzz|mundpay|monetizze|greenn|clkdmg|digitalmanager|assiny|asaas|doppus|frendz|herospark|kavoo|pagtrust|wiapy|wiven|yampi|checkout)/i;
+  var CHECKOUT = new RegExp('(' + names.join('|') + '|checkout)', 'i');
   var CHECKOUT_SUB = /^(pay|payment|seguro|secure|checkout|compra|comprar|pagamento)\\./i;
   var URL_IN_TEXT = /https?:\\/\\/[^\\s'"<>()]+/g;
   var URL_ATTRS = ['onclick', 'data-href', 'data-url', 'data-link', 'formaction'];
@@ -220,7 +231,13 @@ const SOURCE = `(function (w, d) {
   }
 
   function metaVars() {
-    return { pixel: PIXEL || 'não configurado', external_id: vid, fbp: fbp, fbc: fbc || '(sem clique de anúncio)', session_id: sid, indexador: PARAM + '=stl_' + sid };
+    return { pixel: PIXEL || 'não configurado', external_id: vid, fbp: fbp, fbc: fbc || '(sem clique de anúncio)', session_id: sid, indexador: idxText() };
+  }
+
+  function idxText() {
+    var s = [], i;
+    for (i = 0; i < IDX.length; i++) s.push(IDX[i] + '=stl_' + sid);
+    return s.join('&');
   }
 
   function serverTag(name, id) {
@@ -269,7 +286,7 @@ const SOURCE = `(function (w, d) {
   }
 
   function utmXcod() {
-    if (!XCOD_UTM || !(utm.utm_source || utm.utm_campaign || utm.utm_medium || utm.utm_content)) return null;
+    if (!(utm.utm_source || utm.utm_campaign || utm.utm_medium || utm.utm_content)) return null;
     return [utm.utm_source || '', pair(utm.utm_medium), pair(utm.utm_campaign), pair(utm.utm_content), utm.utm_term || ''].join('|');
   }
 
@@ -407,21 +424,24 @@ const SOURCE = `(function (w, d) {
     };
   }
 
-  function setParam(href, value, force) {
-    var hash = '', h = href.indexOf('#'), re = new RegExp('([?&])' + PARAM + '=([^&#]*)'), m;
+  function setParam(href, key, value, force) {
+    var hash = '', h = href.indexOf('#'), re = new RegExp('([?&])' + key + '=([^&#]*)'), m;
     if (h >= 0) { hash = href.slice(h); href = href.slice(0, h); }
     m = href.match(re);
     if (m) {
-      if (force || m[2].indexOf('stl_') === 0) href = href.replace(re, '$1' + PARAM + '=' + value);
+      if (force || m[2].indexOf('stl_') === 0) href = href.replace(re, '$1' + key + '=' + value);
     } else {
-      href += (href.indexOf('?') >= 0 ? '&' : '?') + PARAM + '=' + value;
+      href += (href.indexOf('?') >= 0 ? '&' : '?') + key + '=' + value;
     }
     return href + hash;
   }
 
   function markPage() {
     if (!w.history || !history.replaceState) return;
-    var next = setParam(location.href, 'stl_' + sid, PARAM === 'utm_term');
+    var next = location.href, i;
+    // utm_term só é tomado no painel em que ele é o único parâmetro: com outro
+    // checkout junto, o utm_term real do anúncio ainda serve a esse outro.
+    for (i = 0; i < IDX.length; i++) next = setParam(next, IDX[i], 'stl_' + sid, IDX.length === 1 && IDX[i] === 'utm_term');
     if (next !== location.href) {
       try { history.replaceState(history.state, '', next); } catch (e) {}
     }
@@ -516,13 +536,27 @@ const SOURCE = `(function (w, d) {
     return false;
   }
 
+  // Domínio conhecido: o parâmetro daquela plataforma. Domínio próprio: todos
+  // os do painel, porque não dá para saber qual checkout atende ali.
+  function route(host) {
+    var k;
+    host = String(host || '').toLowerCase();
+    for (k in HOSTS) {
+      if (HOSTS.hasOwnProperty(k) && new RegExp('(^|[.])(' + HOSTS[k] + ')([.]|$)').test(host)) return { p: [k], x: /(^|[.])hotmart[.]/.test(host) };
+    }
+    return { p: IDX, x: XCOD_UTM };
+  }
+
   function decorateUrl(href) {
-    var add = [], pairs = arrival ? arrival.split('&') : [], i, k, xc = utmXcod();
-    href = setParam(href, 'stl_' + sid, true);
+    var add = [], pairs = arrival ? arrival.split('&') : [], i, k, r = route(linkFor(href).hostname), xc = r.x ? utmXcod() : null;
+    // Domínio conhecido (ou painel de um checkout): o parâmetro é dele, e o
+    // indexador o ocupa. Domínio próprio com vários: não apaga o que o link
+    // já leva num parâmetro que esse checkout pode usar para outra coisa.
+    for (i = 0; i < r.p.length; i++) href = setParam(href, r.p[i], 'stl_' + sid, r.p.length === 1);
     if (xc && !hasKey(href, 'xcod')) add.push('xcod=' + encodeURIComponent(xc));
     for (i = 0; i < pairs.length; i++) {
       k = pairs[i].split('=')[0];
-      if (k !== PARAM && !hasKey(href, k) && !(xc && k === 'xcod')) add.push(pairs[i]);
+      if (r.p.indexOf(k) < 0 && !hasKey(href, k) && !(xc && k === 'xcod')) add.push(pairs[i]);
     }
     if (!add.length) return href;
     var hash = '', h = href.indexOf('#');
@@ -616,20 +650,23 @@ const SOURCE = `(function (w, d) {
   }
 
   function onSubmit(ev) {
-    var f = ev.target, action, input;
+    var f = ev.target, action, input, r, i;
     if (!f || f.nodeName !== 'FORM') return;
     action = linkFor(f.getAttribute('action') || location.href);
     if (!isCheckout(action, (f.hasAttribute('data-dashzip-checkout') || f.hasAttribute('data-sentinel-checkout')))) return;
     touchSession();
-    input = f.querySelector ? f.querySelector('input[name="' + PARAM + '"]') : null;
-    if (!input) {
-      input = d.createElement('input');
-      input.type = 'hidden';
-      input.name = PARAM;
-      f.appendChild(input);
+    r = route(action.hostname);
+    for (i = 0; i < r.p.length; i++) {
+      input = f.querySelector ? f.querySelector('input[name="' + r.p[i] + '"]') : null;
+      if (!input) {
+        input = d.createElement('input');
+        input.type = 'hidden';
+        input.name = r.p[i];
+        f.appendChild(input);
+      }
+      if (!input.value || input.value.indexOf('stl_') === 0 || (r.p.length === 1 && r.p[i] === 'utm_term')) input.value = 'stl_' + sid;
     }
-    if (!input.value || input.value.indexOf('stl_') === 0 || PARAM === 'utm_term') input.value = 'stl_' + sid;
-    var xc = utmXcod();
+    var xc = r.x ? utmXcod() : null;
     if (xc && !(f.querySelector && f.querySelector('input[name="xcod"]'))) {
       input = d.createElement('input');
       input.type = 'hidden';
@@ -736,11 +773,20 @@ function compact(source: string): string {
 const COMPACT = compact(SOURCE);
 
 export interface TrackerOptions {
-  /** Parâmetro que a plataforma devolve no webhook. */
-  param: string;
+  /** Parâmetro único (painel de um checkout só). Ignorado quando `params` vem. */
+  param?: string;
+  /**
+   * Parâmetros dos checkouts do painel: usados em checkout de domínio próprio
+   * e na URL da página. Em domínio conhecido vale o da plataforma (HOSTS).
+   */
+  params?: string[];
   /** O snippet carrega e inicia este pixel, e dispara nele com o event_id da CAPI. */
   pixelId?: string | null;
-  /** Hotmart: manda as UTMs da chegada no xcod, que é o que ela devolve no webhook. */
+  /**
+   * Hotmart no painel: em checkout de domínio próprio, manda as UTMs da chegada
+   * no xcod, que é o que ela devolve no webhook. No domínio da Hotmart isso
+   * acontece sempre.
+   */
   xcodUtm?: boolean;
 }
 
@@ -759,11 +805,16 @@ export function buildTrackerScript(
   endpoint: string,
   options: TrackerOptions = { param: 'sck' },
 ): string {
-  const param = SAFE_PARAM.test(options.param) ? options.param : 'sck';
+  const params: string[] = [];
+  for (const p of options.params ?? [options.param ?? 'sck']) {
+    if (typeof p === 'string' && SAFE_PARAM.test(p) && !params.includes(p)) params.push(p);
+  }
+  if (params.length === 0) params.push('sck');
   const pixel = options.pixelId && SAFE_PIXEL.test(options.pixelId) ? options.pixelId : null;
   return COMPACT.replace('__TID__', () => JSON.stringify(workspaceId))
     .replace('__ENDPOINT__', () => JSON.stringify(endpoint))
-    .replace('__PARAM__', () => JSON.stringify(param))
+    .replace('__PARAMS__', () => JSON.stringify(params))
+    .replace('__HOSTS__', () => JSON.stringify(CHECKOUT_HOSTS))
     .replace('__PIXEL__', () => JSON.stringify(pixel))
     .replace('__XCOD_UTM__', () => JSON.stringify(!!options.xcodUtm));
 }

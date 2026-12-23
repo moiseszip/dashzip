@@ -26,6 +26,8 @@ import { PlatformSelectorModal } from './PlatformSelectorModal';
 import { TrackingSnippetCard } from './TrackingSnippetCard';
 import { RouteFallback } from '@/components/RouteFallback';
 import { useMask } from '@/contexts/StreamingModeContext';
+import { useCapiSettings } from '@/hooks/useCapi';
+import { findTrackingPlatform, panelPlatforms } from '@/lib/trackingPlatforms';
 
 const PLATFORM_LOGOS: Partial<Record<CheckoutPlatform, { src: string; alt: string }>> = {
   hotmart: { src: '/hotmart-logo.png', alt: 'Hotmart' },
@@ -62,6 +64,7 @@ export function CheckoutIntegrationsSection() {
     deleteIntegration,
     generateWebhookUrl,
   } = useCheckoutIntegrations();
+  const capi = useCapiSettings();
 
 
   const handleEdit = (integration: CheckoutIntegration) => {
@@ -85,13 +88,28 @@ export function CheckoutIntegrationsSection() {
 
   const handleSave = async (params: { name: string; token: string; useCommissionValue: boolean }) => {
     if (!configPlatform) return false;
-    return await saveIntegration({
+    const saved = await saveIntegration({
       id: selectedIntegration?.id,
       platform: configPlatform,
       name: params.name,
       token: params.token,
       useCommissionValue: params.useCommissionValue,
     });
+    if (saved && !selectedIntegration) await markPanelPlatform(configPlatform);
+    return saved;
+  };
+
+  // Webhook novo de um checkout que não está no passo 1: o painel passa a
+  // vender por ele, e o código da página precisa do parâmetro dele.
+  const markPanelPlatform = async (platform: CheckoutPlatform) => {
+    if (!capi.settings || !findTrackingPlatform(platform)) return;
+    const ids = panelPlatforms(capi.settings).map((p) => p.id);
+    if (ids.includes(platform)) return;
+    try {
+      await capi.save({ tracking_platforms: [...ids, platform] });
+    } catch {
+      // O webhook já foi salvo; o checkout pode ser marcado à mão no passo 1.
+    }
   };
 
   const handleToggle = async (active: boolean) => {
@@ -106,35 +124,35 @@ export function CheckoutIntegrationsSection() {
     }
   };
 
-  // Passo 4 do card de Rastreio de Vendas: o webhook do checkout escolhido
-  // no passo 1 abre direto; os já criados ficam listados.
-  const renderAddButton = (platformId: string | null) => {
-    const chosen = platformId && platformId in CHECKOUT_PLATFORMS ? (platformId as CheckoutPlatform) : null;
-    if (!chosen) {
+  // Passo 4 do card de Rastreio de Vendas: cada checkout marcado no passo 1
+  // que ainda não tem webhook ganha o botão dele; os já criados ficam listados.
+  const renderAddButton = (platformIds: string[]) => {
+    const chosen = platformIds.filter((id): id is CheckoutPlatform => id in CHECKOUT_PLATFORMS);
+    if (chosen.length === 0) {
       return <p className="text-xs text-muted-foreground/70">Escolha o checkout no passo 1.</p>;
     }
-    const exists = integrations.some((i) => i.platform === chosen);
-    return exists ? (
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={() => setShowPlatformSelector(true)}
-      >
-        <Plus className="mr-1.5 h-4 w-4" />
-        Criar outro webhook
-      </Button>
-    ) : (
-      <Button
-        size="sm"
-        onClick={() => handlePlatformSelected(chosen)}
-      >
-        <Plus className="mr-1.5 h-4 w-4" />
-        Criar webhook da {CHECKOUT_PLATFORMS[chosen].name}
-      </Button>
+    const missing = chosen.filter((id) => !integrations.some((i) => i.platform === id));
+    if (missing.length === 0) {
+      return (
+        <Button variant="outline" size="sm" onClick={() => setShowPlatformSelector(true)}>
+          <Plus className="mr-1.5 h-4 w-4" />
+          Criar outro webhook
+        </Button>
+      );
+    }
+    return (
+      <div className="flex flex-wrap gap-2">
+        {missing.map((id) => (
+          <Button key={id} size="sm" onClick={() => handlePlatformSelected(id)}>
+            <Plus className="mr-1.5 h-4 w-4" />
+            Criar webhook da {CHECKOUT_PLATFORMS[id].name}
+          </Button>
+        ))}
+      </div>
     );
   };
 
-  const webhooks = (platformId: string | null) => loading ? (
+  const webhooks = (platformIds: string[]) => loading ? (
     <RouteFallback label="Carregando webhooks" className="min-h-32" />
   ) : (
     <div className="space-y-2">
@@ -195,7 +213,7 @@ export function CheckoutIntegrationsSection() {
           </div>
         );
       })}
-      {renderAddButton(platformId)}
+      {renderAddButton(platformIds)}
     </div>
   );
 

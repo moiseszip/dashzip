@@ -523,8 +523,8 @@ export function DashboardsCard() {
           <AlertDialogHeader>
             <AlertDialogTitle>Excluir o painel "{mask('workspace', toDelete?.name)}"?</AlertDialogTitle>
             <AlertDialogDescription>
-              O snippet desta área para de rastrear, os webhooks deixam de ser aceitos e o pixel e o token da API de
-              Conversões são apagados. Não dá para desfazer.
+              As vendas, os dados de rastreamento e as integrações deste painel serão apagados. O snippet para de
+              rastrear e os webhooks deixam de ser aceitos. Não dá para desfazer.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

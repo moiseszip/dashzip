@@ -98,13 +98,16 @@ describe('Métricas da linha', () => {
     const delivery = { ...EMPTY_DELIVERY, spendNative: 10, impressions: 1000, clicks: 20, video3s: 300, video75: 50 };
     const metrics = buildMetrics(delivery, 50, 1.75, revenue);
     expect(metrics).toMatchObject({
-      spend: 50, mediaTax: 1.75, profit: 34.65, roas: 2, cpa: 50, cpc: 2.5, cpm: 50, ctr: 0.02, hook: 0.3, hold: 0.05,
+      spend: 50, mediaTax: 1.75, profit: 34.65, cpa: 50, cpc: 2.5, cpm: 50, ctr: 0.02, hook: 0.3, hold: 0.05,
     });
+    // ROAS = bruto atribuído ÷ (gasto + IOF), nas duas réguas.
+    expect(metrics.roas).toBeCloseTo(100 / 51.75);
     expect(metrics.roi).toBeCloseTo(86.4 / 51.75);
     expect(metrics.margin).toBeCloseTo(34.65 / 96);
     const rules = buildMetrics(delivery, 50, 1.75, revenue, 'rules');
     expect(rules.netRevenue).toBe(86.4);
     expect(rules.roi).toBeCloseTo((86.4 - 1.75) / 50);
+    expect(rules.roas).toBeCloseTo(100 / 51.75);
   });
 
   it('pedido reembolsado sai das vendas', () => {
@@ -130,7 +133,8 @@ describe('Métricas da linha', () => {
     const a = buildMetrics({ ...EMPTY_DELIVERY, impressions: 1000, clicks: 10 }, 20, 0, { sales: 1, grossRevenue: 60, netRevenue: 50, salesTax: 0, productCost: 0, afterDeductions: 50 });
     const b = buildMetrics({ ...EMPTY_DELIVERY, impressions: 3000, clicks: 30 }, 80, 5, { sales: 1, grossRevenue: 140, netRevenue: 120, salesTax: 12, productCost: 8, afterDeductions: 100 });
     const total = sumMetrics([{ ...a, accountCurrency: 'BRL' }, { ...b, accountCurrency: 'BRL' }]);
-    expect(total).toMatchObject({ spend: 100, sales: 2, grossRevenue: 200, netRevenue: 170, salesTax: 12, profit: 45, roas: 2, cpa: 50, ctr: 0.01, reach: null });
+    expect(total).toMatchObject({ spend: 100, sales: 2, grossRevenue: 200, netRevenue: 170, salesTax: 12, profit: 45, cpa: 50, ctr: 0.01, reach: null });
+    expect(total.roas).toBeCloseTo(200 / 105);
     expect(total.roi).toBeCloseTo(158 / 105);
     expect(total.margin).toBeCloseTo(45 / 170);
   });

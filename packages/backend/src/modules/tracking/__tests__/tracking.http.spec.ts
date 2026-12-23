@@ -80,7 +80,7 @@ describe('Rotas públicas do rastreio (HTTP)', () => {
     insert.mockReset().mockResolvedValue({ error: null });
     rpc.mockReset().mockResolvedValue({ data: 1, error: null });
     maybeSingle.mockReset().mockResolvedValue({ data: { id: TID }, error: null });
-    capi.getConfig.mockReset().mockResolvedValue({ param: 'xcod', pixelId: '123456789012345' });
+    capi.getConfig.mockReset().mockResolvedValue({ param: 'xcod', platforms: [], pixelId: '123456789012345' });
     capi.sendWebEvents.mockReset().mockResolvedValue(undefined);
   });
 
@@ -104,8 +104,16 @@ describe('Rotas públicas do rastreio (HTTP)', () => {
       expect(res.headers['cache-control']).toBe('public, max-age=300');
       expect(res.body).toContain(JSON.stringify(TID));
       expect(res.body).toContain('"https://track.loja.com.br/api/t/collect"');
-      expect(res.body).toContain('PARAM = "xcod"');
+      expect(res.body).toContain('IDX = ["xcod"]');
       expect(res.body).toContain('PIXEL = "123456789012345"');
+    });
+
+    it('varios checkouts no painel: os parametros de todos, e o xcod da Hotmart', async () => {
+      capi.getConfig.mockResolvedValue({ param: 'utm_term', platforms: ['wiapy', 'kiwify', 'hotmart'], pixelId: null });
+      const res = await app.inject({ method: 'GET', url: `/api/t/tracker.js?tid=${TID}` });
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toContain('IDX = ["utm_term","sck"]');
+      expect(res.body).toContain('XCOD_UTM = true');
     });
 
     it('gera o snippet do painel para a LP que usa um ID legado', async () => {

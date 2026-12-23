@@ -36,24 +36,27 @@ Desconectada e Reconectar.
 
 1. **Conectar Wiapy** chama `POST /api/integrations/wiapy/connect`. O backend
    faz o registro dinâmico (RFC 7591: `client_name` "dash.zip", cliente público
-   `token_endpoint_auth_method: none`, `redirect_uris` com o callback de produção
-   e, em dev, o de localhost). Depois gera o PKCE S256 e um `state` aleatório e
-   devolve o endereço de `/oauth/authorize` (escopo `producer`,
+   `token_endpoint_auth_method: none`, `redirect_uris` com
+   `http://localhost/dashzip-wiapy`). Depois gera o PKCE S256 e um `state`
+   aleatório e devolve o endereço de `/oauth/authorize` (escopo `producer`,
    `resource=https://mcp.wiapy.com/mcp`).
-2. A pessoa autoriza na Wiapy, que redireciona para
-   `GET /api/integrations/wiapy/callback`. Essa rota é pública, porque é um
-   redirect do navegador. Quem prova a origem é o `state`: só o hash SHA-256 dele
-   fica em `wiapy_oauth_states`, a linha é **apagada na leitura** (uso único) e
-   vale 10 minutos. Se a Wiapy mandar `iss`, ele precisa ser
-   `https://mcp.wiapy.com`.
+2. A pessoa autoriza na Wiapy numa aba nova, que volta para
+   `http://localhost/dashzip-wiapy` e para numa página que não carrega. O
+   operador copia o endereço dessa aba e cola no card, que chama
+   `POST /api/integrations/wiapy/complete`. Quem prova a origem é o `state`: só
+   o hash SHA-256 dele fica em `wiapy_oauth_states`, a linha é **apagada na
+   leitura** (uso único), vale 10 minutos e precisa ser do mesmo usuário e
+   painel. Se a Wiapy mandar `iss`, ele precisa ser `https://mcp.wiapy.com`.
 3. O código é trocado por tokens (`authorization_code` + `code_verifier`). A
-   conexão anterior do painel, se havia, é revogada. O fluxo termina em
-   `/integrations?wiapy=connected`, ou em `?wiapy=error&message=...`.
+   conexão anterior do painel, se havia, é revogada.
 4. **Desconectar** (`DELETE /api/integrations/wiapy`) revoga o refresh token em
    `/oauth/revoke` (melhor esforço) e apaga a linha.
 
-O retorno para o painel usa o `APP_URL` da instância (ou `http://localhost:*` em desenvolvimento).
-Qualquer outro host, como um preview da Vercel ou um header forjado, cai na produção.
+A Wiapy recusa qualquer retorno fora de claude.ai, chatgpt.com e `localhost`,
+por isso o passo 2 é manual. O porquê e os detalhes estão em
+[Retorno pelo localhost](#retorno-pelo-localhost-23112026). O
+`GET /api/integrations/wiapy/callback` continua no código para quando a Wiapy
+liberar o domínio do painel.
 
 ### Onde ficam os tokens
 

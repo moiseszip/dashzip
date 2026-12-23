@@ -5,6 +5,7 @@ import { WorkspaceRoutingService } from '../../shared/services/workspace-routing
 import { TrackingIngestService } from './tracking-ingest.service';
 import { CollectBatch, CollectEvent, isBot, parseCollectBody, peekCollectBody } from './collect-payload';
 import { buildTrackerScript, NOOP_TRACKER_SCRIPT } from './tracker-script';
+import { trackerRouting } from './checkout-routing';
 import { MetaCapiService, WebEventInput } from '../meta-capi/meta-capi.service';
 import { DebugService } from '../debug/debug.service';
 import { debugContext, DebugTrace } from '../debug/debug-context';
@@ -115,14 +116,16 @@ export class TrackingCollectController {
 
     const config = await this.capi.getConfig(workspaceId);
 
-    // Cache curto: trocar a plataforma em Integrações muda o parâmetro do
+    // Cache curto: trocar os checkouts em Integrações muda os parâmetros do
     // indexador, e a página do cliente precisa pegar isso logo.
+    const platforms = config?.platforms.length ? config.platforms : config?.platform ? [config.platform] : [];
+    const routing = trackerRouting(platforms, config?.param);
     res.header('Cache-Control', 'public, max-age=300');
     res.status(200).send(
       buildTrackerScript(workspaceId, this.collectUrl(req), {
-        param: config?.param ?? 'sck',
+        params: routing.params,
         pixelId: config?.pixelId ?? null,
-        xcodUtm: config?.platform === 'hotmart',
+        xcodUtm: routing.xcodUtm,
       }),
     );
   }

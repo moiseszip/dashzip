@@ -5,6 +5,7 @@ import { EncryptionService } from '../../shared/services/encryption.service';
 import { buildUserData, MetaUserData, explainUserData, UserDataInput } from './meta-user-data';
 import { META_API_VERSION } from '../../shared/constants/meta-api';
 import { debugContext, traced } from '../debug/debug-context';
+import { isTrackingParam, normalizePlatforms, TrackingParam } from '../tracking/checkout-routing';
 
 const GRAPH_VERSION = META_API_VERSION;
 const CONFIG_TTL_MS = 60_000;
@@ -14,13 +15,16 @@ const MAX_ATTEMPTS = 5;
 /** O Meta recusa event_time com mais de 7 dias. */
 const MAX_EVENT_AGE_S = 7 * 24 * 60 * 60 - 3600;
 
-export const TRACKING_PARAMS = ['sck', 'src', 'xcod', 'trk', 'utm_term'] as const;
-export type TrackingParam = (typeof TRACKING_PARAMS)[number];
+export { TRACKING_PARAMS } from '../tracking/checkout-routing';
+export type { TrackingParam } from '../tracking/checkout-routing';
 
 export interface WorkspaceTrackingConfig {
   workspaceId: string;
   userId: string;
+  /** Checkout principal (o primeiro da lista). */
   platform: string | null;
+  /** Todos os checkouts do painel; vazio em painel antigo, que só tem `platform`. */
+  platforms: string[];
   param: TrackingParam;
   domain: string | null;
   pixelId: string | null;
@@ -125,14 +129,14 @@ export class MetaCapiService {
     const cached = this.cache.get<WorkspaceTrackingConfig | 'none'>(key);
     if (cached) return cached === 'none' ? null : cached;
 
-    const { data, error } = await this.supabase
-      .getClient()
-      .from('workspaces')
-      .select(
-        'id, user_id, tracking_platform, tracking_param, tracking_domain, meta_pixel_id, meta_capi_token, meta_test_event_code, meta_mirror_browser',
-      )
-      .eq('id', workspaceId)
-      .maybeSingle();
+    const columns =
+      'id, user_id, tracking_platform, tracking_param, tracking_domain, meta_pixel_id, meta_capi_token, meta_test_event_code, meta_mirror_browser';
+    const read = (select: string) =>
+      this.supabase.getClient().from('workspaces').select(select).eq('id', workspaceId).maybeSingle();
+    let { data, error } = (await read(`${columns}, tracking_platforms`)) as { data: any; error: any };
+    // Banco sem a migration 20261216120000 (42703): a lista de checkouts não
+    // existe ainda, e o painel segue com o checkout único.
+    if (error?.code === '42703') ({ data, error } = (await read(columns)) as { data: any; error: any });
 
     // Sem a migration (coluna inexistente) ou área desconhecida: sem CAPI, e
     // o rastreio segue funcionando com os padrões.
@@ -155,7 +159,8 @@ export class MetaCapiService {
       workspaceId: data.id,
       userId: data.user_id,
       platform: data.tracking_platform ?? null,
-      param: (TRACKING_PARAMS as readonly string[]).includes(data.tracking_param) ? data.tracking_param : 'sck',
+      platforms: normalizePlatforms(data.tracking_platforms),
+      param: isTrackingParam(data.tracking_param) ? data.tracking_param : 'sck',
       domain: data.tracking_domain ?? null,
       pixelId: data.meta_pixel_id ?? null,
       token,

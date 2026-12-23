@@ -28,6 +28,13 @@ export class SalesService {
     if (typeof sale.ad_id === 'string' && sale.ad_id.startsWith('stl_')) {
       sale = { ...sale, ad_id: null, metadata: { ...(sale.metadata ?? {}), tracking_ref: sale.ad_id } };
     }
+    // Painel com vários checkouts: o link de domínio próprio leva o indexador
+    // também no utm_term, e a Kiwify, a Hotmart e outras o devolvem lá. Não é
+    // posicionamento: sai do utm_term e fica como marcador da visita.
+    if (typeof sale.utm_term === 'string' && sale.utm_term.startsWith('stl_')) {
+      const ref = sale.metadata?.tracking_ref ?? sale.utm_term;
+      sale = { ...sale, utm_term: null, metadata: { ...(sale.metadata ?? {}), tracking_ref: ref } };
+    }
 
     // O indexador achado no corpo cru do webhook (webhook-context). Cobre as
     // plataformas cujo processor não guarda o parâmetro em lugar nenhum.

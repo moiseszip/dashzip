@@ -325,6 +325,19 @@ export class CampaignsService {
     workspaceId: string, query: ObjectsQuery, basis: PerformanceBasis = 'dashboard',
     ruleMetrics: readonly string[] = [], overview?: { accountIds: ReadonlySet<string>; timeZone: string },
   ) {
+    const { hierarchy: _hierarchy, ...response } = await this.objectsWithHierarchy(workspaceId, query, basis, ruleMetrics, overview);
+    return response;
+  }
+
+  /**
+   * Como objects(), mais o mapa anúncio → conjunto → campanha → conta das contas
+   * que responderam. O Resultado usa esse mapa para separar as vendas de anúncio
+   * das orgânicas sem chamar a Meta de novo.
+   */
+  async objectsWithHierarchy(
+    workspaceId: string, query: ObjectsQuery, basis: PerformanceBasis = 'dashboard',
+    ruleMetrics: readonly string[] = [], overview?: { accountIds: ReadonlySet<string>; timeZone: string },
+  ) {
     const timeZone = overview?.timeZone ?? await this.timezones.get(workspaceId);
     const { since, until } = this.resolvePeriod(query, timeZone);
     const level = query.level;
@@ -424,6 +437,7 @@ export class CampaignsService {
       untrackedSales: { count: untracked.sales, grossRevenue: untracked.grossRevenue === null ? null : roundMoney(untracked.grossRevenue) },
       accounts: results.map((r) => r.snapshot?.info ?? this.basicInfo(r.connection)),
       warnings,
+      hierarchy,
       /** Contas que a Meta não devolveu (a regra registra isso no histórico). */
       accountErrors: results.filter((r) => r.error).map((r) => ({
         accountId: canonical(r.connection.ad_account_id),

@@ -244,6 +244,15 @@ const ratio = (numerator: number | null, denominator: number | null, scale = 1) 
 const money = (value: number | null) => (value === null ? null : roundMoney(value));
 
 /**
+ * ROAS = faturamento bruto das vendas atribuídas ÷ (gasto em anúncios + IOF e
+ * demais custos sobre mídia). Indisponível sem gasto, sem custo sobre mídia
+ * conhecido ou com denominador zero (docs/features/GLOSSARY.md).
+ */
+export function roasOf(grossRevenue: number | null, spend: number | null, mediaTax: number | null) {
+  return ratio(grossRevenue, spend === null || mediaTax === null ? null : spend + mediaTax);
+}
+
+/**
  * Junta entrega e venda numa linha. `delivery` null = a conta falhou na Meta:
  * as métricas de mídia ficam null (indisponível), não zero. `spend` e
  * `mediaTax` já vêm em BRL (null sem câmbio).
@@ -289,7 +298,7 @@ export function buildMetrics(
     profit: money(profit),
     roi: rules ? ratio(netRevenue === null || tax === null ? null : netRevenue - tax, spendBRL) : finance.roi,
     margin: rules ? ratio(profit, revenue.grossRevenue) : finance.margin,
-    roas: ratio(revenue.grossRevenue, spendBRL),
+    roas: roasOf(revenue.grossRevenue, spendBRL, tax),
     cpa: money(revenue.sales > 0 ? ratio(spendBRL, revenue.sales) : null),
   };
 }
@@ -348,7 +357,7 @@ export function sumMetrics(rows: (Metrics & { accountCurrency?: string })[], bas
     profit: money(total.profit),
     roi: rules ? ratio(total.netRevenue === null || total.mediaTax === null ? null : total.netRevenue - total.mediaTax, s) : roi,
     margin: ratio(total.profit, rules ? total.grossRevenue : total.netRevenue),
-    roas: ratio(total.grossRevenue, s),
+    roas: roasOf(total.grossRevenue, s, total.mediaTax),
     cpa: money(total.sales ? ratio(s, total.sales) : null),
   };
 }

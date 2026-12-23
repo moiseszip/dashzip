@@ -107,6 +107,13 @@ describe('SalesService.upsertFromWebhook', () => {
     expect(updates).toHaveLength(0);
   });
 
+  it('utm_term com o indexador stl_ nao e posicionamento: vira marcador da visita', async () => {
+    const { svc, inserts } = build();
+    await inWebhook(() => svc.upsertFromWebhook(sale('approved', { utm_term: 'stl_abc', sold_at: '2026-12-16T10:00:00Z' })));
+    expect(inserts[0].utm_term).toBeNull();
+    expect(inserts[0].metadata.tracking_ref).toBe('stl_abc');
+  });
+
   it('aprovada nova: grava, casa com a visita e entra no Purchase', async () => {
     const { svc, matchSale } = build();
     const { result, ctx } = await inWebhook(() => svc.upsertFromWebhook(sale('approved')));

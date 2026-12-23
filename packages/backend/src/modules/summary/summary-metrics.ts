@@ -1,4 +1,5 @@
-import { OriginSignals, salesOrigin } from './sales-origin';
+import { isAdDm, OriginSignals, salesOrigin } from './sales-origin';
+import { Hierarchy, place, roasOf, saleKeys } from '../campaigns/campaign-attribution';
 import { BRAZIL_STATES, countryCode, countryName, normalizeCountry, normalizeState } from './geo';
 import { DEFAULT_TIMEZONE, dayInTimezone, hourInTimezone, weekdayInTimezone } from '../../shared/helpers/timezone';
 import { RecurrenceInput, recurrenceMetrics } from './recurrence';
@@ -48,6 +49,12 @@ export interface MediaInput {
   spendByHour: number[] | null;
   /** Gasto em BRL por dia. */
   spendByDay: Map<string, number> | null;
+  /**
+   * Anúncios, conjuntos e campanhas das contas selecionadas, para separar as
+   * vendas de anúncio das orgânicas. null = indisponível (a Meta não respondeu
+   * alguma conta); ausente = painel sem mídia.
+   */
+  hierarchy?: Hierarchy | null;
 }
 
 export interface TrackingInput {
@@ -81,7 +88,9 @@ export const CARD_CATALOG: { key: string; label: string; unit: Unit; category: s
   { key: 'spend', label: 'Gasto com anúncios', unit: 'BRL', category: 'general', hint: 'Investimento das contas de anúncio selecionadas, convertido para reais.' },
   { key: 'profit', label: 'Lucro', unit: 'BRL', category: 'general', hint: 'Quanto sobra da operação. Faturamento líquido − CMV − imposto sobre vendas − anúncios − IOF.' },
   { key: 'roi', label: 'ROI', unit: 'ratio', category: 'general', hint: 'Retorno sobre anúncios e IOF antes do CMV. (Faturamento líquido − imposto sobre vendas) ÷ (anúncios + IOF).' },
-  { key: 'roas', label: 'ROAS', unit: 'ratio', category: 'general', hint: 'Receita bruta por real investido em anúncios. Faturamento bruto ÷ gasto com anúncios.' },
+  { key: 'roas', label: 'ROAS', unit: 'ratio', category: 'general', hint: 'Retorno das vendas de anúncio sobre o investimento. Faturamento de anúncios ÷ (anúncios + IOF).' },
+  { key: 'adRevenue', label: 'Faturamento de anúncios', unit: 'BRL', category: 'general', hint: 'Bruto dos pedidos aprovados atribuídos a um anúncio, conjunto ou campanha das contas do painel, mais as compras pela DM de anúncio.' },
+  { key: 'organicRevenue', label: 'Faturamento orgânico', unit: 'BRL', category: 'general', hint: 'Bruto dos pedidos aprovados que não vieram de anúncio. Faturamento bruto − faturamento de anúncios.' },
   { key: 'margin', label: 'Margem', unit: 'pct', category: 'general', hint: 'Percentual do faturamento líquido que virou lucro. Lucro ÷ faturamento líquido × 100.' },
   { key: 'sales', label: 'Vendas', unit: 'int', category: 'sales', hint: 'Número de pedidos aprovados. Itens do mesmo pedido contam como uma venda.' },
   // Chave antiga (era o ticket médio por pedido); os layouts salvos seguem valendo.
@@ -152,6 +161,7 @@ export const CATEGORIES = [
 
 const ratio = (a: number | null, b: number | null) => (a === null || b === null || b === 0 ? null : a / b);
 const money = (value: number | null) => (value === null ? null : roundMoney(value));
+const EMPTY_HIERARCHY: Hierarchy = { ads: new Map(), adsets: new Map(), campaigns: new Map() };
 const PAYMENT_LABEL: Record<string, string> = { pix: 'Pix', credit_card: 'Cartão', boleto: 'Boleto', other: 'Outro', unknown: 'Não informado' };
 const WEEKDAYS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 
@@ -366,6 +376,26 @@ export function buildSummary(input: SummaryInput | (Omit<SummaryInput, 'checkout
   const { beforeMedia, profit, roi, margin } = dashboardFinance(net, totals.taxesBRL, totals.productCostsBRL, spend, mediaTax);
   const salesCount = totals.approvedOrders;
 
+  // Venda de anúncio: casa com um objeto das contas do painel (mesma regra de
+  // Campanhas) ou veio da DM de anúncio. O resto é orgânico. Sem a hierarquia,
+  // a divisão (e o ROAS) fica indisponível.
+  const hierarchy = media.hierarchy === undefined ? EMPTY_HIERARCHY : media.hierarchy;
+  const sourcesOf = (order: Order): OriginSignals[] => [
+    ...order.lines.flatMap((line) => {
+      const session = input.sessions.get(line.id);
+      return session ? [session] : [];
+    }),
+    ...[...order.lines].sort((a, b) => a.sold_at.localeCompare(b.sold_at)),
+  ];
+  const attribution = new Map(approvedOrders.map((order) => {
+    const sources = sourcesOf(order);
+    const attributed = hierarchy ? place(saleKeys(sources), hierarchy) !== null : null;
+    return [order.key, { sources, attributed, ad: attributed === null ? null : attributed || isAdDm(sources) }] as const;
+  }));
+  const adOrders = approvedOrders.filter((order) => attribution.get(order.key)!.ad);
+  const adRevenue = hierarchy ? sumAmounts(adOrders) : null;
+  const organicRevenue = gross === null || adRevenue === null ? null : Math.max(0, gross - adRevenue);
+
   const recurrence = input.recurrence ? recurrenceMetrics(input.recurrence, timeZone) : null;
   const plans = new Set(input.recurrence?.subscriptions?.map((s) => s.productId));
   const isPlan = ({ metadata }: SummarySale) => {
@@ -384,7 +414,9 @@ export function buildSummary(input: SummaryInput | (Omit<SummaryInput, 'checkout
     spend: money(spend),
     profit: money(profit),
     roi,
-    roas: ratio(gross, spend),
+    roas: roasOf(adRevenue, spend, mediaTax),
+    adRevenue: money(adRevenue),
+    organicRevenue: money(organicRevenue),
     margin,
     sales: salesCount,
     avgTicket: money(ratio(gross, uniqueBuyers(approvedOrders))),
@@ -448,11 +480,8 @@ export function buildSummary(input: SummaryInput | (Omit<SummaryInput, 'checkout
   const sessionOf = (order: Order) => order.lines.map((line) => input.sessions.get(line.id)).find(Boolean);
 
   const origins = new Map(approvedOrders.map((order) => {
-    const sessions = order.lines.flatMap((line) => {
-      const session = input.sessions.get(line.id);
-      return session ? [session] : [];
-    });
-    return [order.key, salesOrigin([...sessions, ...order.lines])] as const;
+    const { sources, attributed } = attribution.get(order.key)!;
+    return [order.key, salesOrigin(sources, attributed)] as const;
   }));
 
   // Por hora (acumulado) e por dia.
@@ -648,7 +677,7 @@ export function toLayoutV2(layout: SummaryLayout | SummaryLayoutV1): SummaryLayo
 const DEFAULT_SECTIONS: { key: string; title: string; collapsed: boolean; items: [string, LegacySize][] }[] = [
   {
     key: 'general', title: 'Geral', collapsed: false,
-    items: ['grossRevenue', 'netRevenue', 'spend', 'profit', 'roi', 'roas', 'margin', 'sales', 'avgTicket', 'cpa',
+    items: ['grossRevenue', 'netRevenue', 'spend', 'profit', 'roi', 'roas', 'adRevenue', 'organicRevenue', 'margin', 'sales', 'avgTicket', 'cpa',
       'pendingSales', 'pendingRevenue', 'pixConversion', 'refundRate', 'refundedRevenue', 'chargebackRate'].map((k) => [k, 'sm']),
   },
   { key: 'costs', title: 'Impostos, taxas e despesas', collapsed: false, items: CARD_CATALOG.filter((c) => c.category === 'costs').map((c) => [c.key, 'sm']) },

@@ -32,6 +32,8 @@ interface LoadOptions {
   /** Snippet antigo: a fila nasce em window.sentinel. */
   legacyName?: boolean;
   param?: string;
+  /** Checkouts do painel (vários): substitui `param`. */
+  params?: string[];
   cookies?: string[];
   fbq?: jest.Mock;
   pixel?: string;
@@ -100,6 +102,7 @@ function loadPage(url: string, html = '', opts: LoadOptions = {}): Page {
   w.eval(
     buildTrackerScript(TID, ENDPOINT, {
       param: opts.param ?? 'sck',
+      params: opts.params,
       pixelId: opts.pixel,
       xcodUtm: opts.xcodUtm,
     }),
@@ -289,7 +292,7 @@ describe('tracker.js', () => {
     it('leva todos os parametros da chegada, nao so as UTMs', async () => {
       const page = loadPage(
         'https://www.loja.com.br/oferta?utm_source=fb&src=anuncio7&xcod=abc&fbclid=IwAR0&cupom=PROMO',
-        '<a id="buy" href="https://pay.hotmart.com/X123?off=1">C</a>',
+        '<a id="buy" href="https://pay.kiwify.com.br/X123?off=1">C</a>',
       );
       await ready(page);
       const url = new URL((page.dom.window.document.getElementById('buy') as HTMLAnchorElement).href);
@@ -382,6 +385,137 @@ describe('tracker.js', () => {
       const input = form.querySelector('input[name="sck"]') as HTMLInputElement;
       expect(input.value).toBe(`stl_${sidOf(page)}`);
       expect(events(page).some((e) => e.type === 'checkout_click')).toBe(true);
+    });
+  });
+
+  describe('Varios checkouts no mesmo painel', () => {
+    const PARAMS = ['utm_term', 'sck'];
+    const href = (page: Page, id: string) =>
+      new URL((page.dom.window.document.getElementById(id) as HTMLAnchorElement).href);
+
+    it('o dominio do link escolhe o parametro: Kiwify no sck, Wiapy no utm_term', async () => {
+      const page = loadPage(
+        'https://www.loja.com.br/oferta?utm_source=FB&utm_term=feed',
+        `<a id="kiwify" href="https://pay.kiwify.com.br/abc">K</a>
+         <a id="wiapy" href="https://checkout.wiapy.com/p/123">W</a>
+         <a id="kirvano" href="https://pay.kirvano.com/x">Kv</a>`,
+        { params: PARAMS },
+      );
+      await ready(page);
+      const stl = `stl_${sidOf(page)}`;
+
+      const kiwify = href(page, 'kiwify');
+      expect(kiwify.searchParams.get('sck')).toBe(stl);
+      expect(kiwify.searchParams.get('utm_term')).toBe('feed');
+
+      const wiapy = href(page, 'wiapy');
+      expect(wiapy.searchParams.getAll('utm_term')).toEqual([stl]);
+      expect(wiapy.searchParams.get('sck')).toBeNull();
+
+      // Plataforma fora da lista do painel, mas o dominio diz qual e.
+      const kirvano = href(page, 'kirvano');
+      expect(kirvano.searchParams.get('src')).toBe(stl);
+      expect(kirvano.searchParams.get('sck')).toBeNull();
+    });
+
+    it('checkout de dominio proprio leva o indexador em todos os parametros do painel', async () => {
+      const page = loadPage(
+        'https://www.loja.com.br/oferta?utm_term=feed',
+        '<a id="buy" href="https://seguro.minhaloja.com.br/c/1">C</a>',
+        { params: PARAMS },
+      );
+      await ready(page);
+      const stl = `stl_${sidOf(page)}`;
+      const buy = href(page, 'buy');
+      expect(buy.searchParams.get('sck')).toBe(stl);
+      expect(buy.searchParams.getAll('utm_term')).toEqual([stl]);
+    });
+
+    it('a URL da pagina leva todos os parametros do painel', async () => {
+      const page = loadPage('https://www.loja.com.br/oferta', '', { params: PARAMS });
+      await ready(page);
+      const url = new URL(page.dom.window.location.href);
+      expect(url.searchParams.get('sck')).toBe(`stl_${sidOf(page)}`);
+      expect(url.searchParams.get('utm_term')).toBe(`stl_${sidOf(page)}`);
+    });
+
+    it('o utm_term real fica na pagina e segue para a Kiwify depois de recarregar', async () => {
+      const first = loadPage('https://www.loja.com.br/oferta?utm_source=FB&utm_term=feed', '', { params: PARAMS });
+      await ready(first);
+      const url = new URL(first.dom.window.location.href);
+      expect(url.searchParams.get('utm_term')).toBe('feed');
+      expect(url.searchParams.get('sck')).toBe(`stl_${sidOf(first)}`);
+
+      // Recarga: a URL marcada vira a de chegada.
+      const page = loadPage(first.dom.window.location.href, '<a id="kiwify" href="https://pay.kiwify.com.br/abc">K</a>', {
+        params: PARAMS,
+        cookies: first.dom.window.document.cookie.split('; '),
+      });
+      await ready(page);
+      expect(href(page, 'kiwify').searchParams.get('utm_term')).toBe('feed');
+    });
+
+    it('dominio proprio nao apaga o que o link ja leva num parametro do painel', async () => {
+      const page = loadPage(
+        'https://www.loja.com.br/oferta',
+        '<a id="buy" href="https://seguro.minhaloja.com.br/c?xcod=parceiro42">C</a>',
+        { params: ['sck', 'xcod'] },
+      );
+      await ready(page);
+      const buy = href(page, 'buy');
+      expect(buy.searchParams.get('xcod')).toBe('parceiro42');
+      expect(buy.searchParams.get('sck')).toBe(`stl_${sidOf(page)}`);
+    });
+
+    it('CartPanda em loja.mycartpanda.com usa o sck', async () => {
+      const page = loadPage('https://www.loja.com.br/oferta', '<a id="buy" href="https://loja.mycartpanda.com/checkout/1">C</a>', {
+        params: ['utm_term'],
+      });
+      await ready(page);
+      const buy = href(page, 'buy');
+      expect(buy.searchParams.get('sck')).toBe(`stl_${sidOf(page)}`);
+      expect(buy.searchParams.get('utm_term')).toBeNull();
+    });
+
+    it('formulario vai com o parametro do dominio do action', async () => {
+      const page = loadPage(
+        'https://www.loja.com.br/oferta',
+        '<form id="f" action="https://pay.kirvano.com/x" method="get"><button>Comprar</button></form>',
+        { params: PARAMS },
+      );
+      await ready(page);
+      const form = page.dom.window.document.getElementById('f') as HTMLFormElement;
+      form.dispatchEvent(new page.w.Event('submit', { bubbles: true, cancelable: true }));
+      expect((form.querySelector('input[name="src"]') as HTMLInputElement).value).toBe(`stl_${sidOf(page)}`);
+      expect(form.querySelector('input[name="sck"]')).toBeNull();
+      expect(form.querySelector('input[name="utm_term"]')).toBeNull();
+    });
+
+    it('link da Hotmart leva as UTMs no xcod mesmo com outro checkout principal', async () => {
+      const page = loadPage(
+        'https://www.loja.com.br/oferta?utm_source=FB&utm_campaign=Camp|111111&utm_medium=Conj|222222&utm_content=Ad|333333',
+        `<a id="hotmart" href="https://pay.hotmart.com/X123">H</a>
+         <a id="greenn" href="https://payment.greenn.com.br/123">G</a>`,
+        { params: ['utm_term'] },
+      );
+      await ready(page);
+      const hotmart = href(page, 'hotmart');
+      expect(hotmart.searchParams.get('sck')).toBe(`stl_${sidOf(page)}`);
+      expect(hotmart.searchParams.get('xcod')).toBe('FB|Conj|222222|Camp|111111|Ad|333333|');
+      // Greenn usa o xcod para o indexador: sem UTMs nele.
+      expect(href(page, 'greenn').searchParams.getAll('xcod')).toEqual([`stl_${sidOf(page)}`]);
+    });
+
+    it('nome de checkout dentro de outra palavra nao conta como a plataforma', async () => {
+      const page = loadPage(
+        'https://www.loja.com.br/oferta',
+        '<a id="buy" href="https://pay.paytime.com.br/x">C</a>',
+        { params: ['sck'] },
+      );
+      await ready(page);
+      const buy = href(page, 'buy');
+      expect(buy.searchParams.get('sck')).toBe(`stl_${sidOf(page)}`);
+      expect(buy.searchParams.get('src')).toBeNull();
     });
   });
 
@@ -723,13 +857,20 @@ describe('tracker.js', () => {
 
     it('parametro fora da lista cai no sck', () => {
       const script = buildTrackerScript(TID, ENDPOINT, { param: '"+alert(1)+"' });
-      expect(script).toContain('PARAM = "sck"');
+      expect(script).toContain('IDX = ["sck"]');
     });
 
-    it('fica abaixo de 8 KB comprimido, com o modo preview dentro', () => {
+    it('lista de checkouts: so parametros conhecidos, sem repetir', () => {
+      const script = buildTrackerScript(TID, ENDPOINT, { params: ['utm_term', 'sck', 'sck', '"+x+"'] });
+      expect(script).toContain('IDX = ["utm_term","sck"]');
+    });
+
+    it('fica abaixo de 9 KB comprimido, com o modo preview e a tabela de checkouts dentro', () => {
+      // Era 8 KB ate a escolha do parametro pelo dominio (varios checkouts no
+      // painel), que somou ~300 bytes: o script ficou em ~8,3 KB.
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { gzipSync } = require('zlib');
-      expect(gzipSync(buildTrackerScript(TID, ENDPOINT)).length).toBeLessThan(8 * 1024);
+      expect(gzipSync(buildTrackerScript(TID, ENDPOINT)).length).toBeLessThan(9 * 1024);
     });
   });
 });

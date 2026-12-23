@@ -53,3 +53,29 @@ export const TRACKING_PLATFORMS: TrackingPlatform[] = [
 export function findTrackingPlatform(id: string | null | undefined): TrackingPlatform | null {
   return TRACKING_PLATFORMS.find((p) => p.id === id) ?? null;
 }
+
+/**
+ * Os checkouts do painel. Um painel pode vender por vários (uma oferta na
+ * Wiapy, outra na Kiwify): o código da página reconhece cada um pelo domínio
+ * do link. Painel salvo antes da lista só tem `tracking_platform`.
+ */
+export function panelPlatforms(
+  settings: { tracking_platforms?: string[] | null; tracking_platform?: string | null } | null | undefined,
+): TrackingPlatform[] {
+  const ids = settings?.tracking_platforms?.length
+    ? settings.tracking_platforms
+    : settings?.tracking_platform ? [settings.tracking_platform] : [];
+  const out: TrackingPlatform[] = [];
+  for (const id of ids) {
+    const platform = findTrackingPlatform(id);
+    if (platform && !out.includes(platform)) out.push(platform);
+  }
+  return out;
+}
+
+/** Os parâmetros que levam o indexador, sem repetir, na ordem dos checkouts. */
+export function indexerParams(platforms: TrackingPlatform[]): TrackingParam[] {
+  const out: TrackingParam[] = [];
+  for (const platform of platforms) if (!out.includes(platform.param)) out.push(platform.param);
+  return out;
+}

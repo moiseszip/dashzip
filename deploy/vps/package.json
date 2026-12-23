@@ -1,0 +1,9 @@
+{
+  "name": "dashzip-vps",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Dependências só da imagem da VPS (não faz parte dos workspaces).",
+  "dependencies": {
+    "maxmind": "5.1.1"
+  }
+}

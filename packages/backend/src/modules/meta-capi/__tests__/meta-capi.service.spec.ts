@@ -79,6 +79,32 @@ describe('MetaCapiService', () => {
 
   const sentBody = () => JSON.parse(fetchMock.mock.calls[0][1].body);
 
+  describe('configuracao do painel', () => {
+    it('le a lista de checkouts, sem plataforma desconhecida', async () => {
+      const { service } = makeService({
+        'workspaces.select': { data: { ...WORKSPACE_ROW, tracking_platforms: ['wiapy', 'kiwify', 'nada'] }, error: null },
+      });
+      const config = await service.getConfig(WS);
+      expect(config?.platforms).toEqual(['wiapy', 'kiwify']);
+      expect(config?.platform).toBe('hotmart');
+    });
+
+    it('banco sem a migration da lista: segue com o checkout unico e a CAPI ligada', async () => {
+      let reads = 0;
+      const { service } = makeService({
+        'workspaces.select': () =>
+          reads++ === 0
+            ? { data: null, error: { code: '42703', message: 'column workspaces.tracking_platforms does not exist' } }
+            : { data: WORKSPACE_ROW, error: null },
+      });
+      const config = await service.getConfig(WS);
+      expect(reads).toBe(2);
+      expect(config?.platforms).toEqual([]);
+      expect(config?.platform).toBe('hotmart');
+      expect(config?.pixelId).toBe('123456789012345');
+    });
+  });
+
   describe('PageView e InitiateCheckout', () => {
     it('manda os dois numa chamada so, com os dados de navegacao e o codigo de teste', async () => {
       const { service, calls } = makeService({});

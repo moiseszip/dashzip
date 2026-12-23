@@ -4,7 +4,10 @@ import { api } from '@/lib/api';
 import type { TrackingParam } from '@/lib/trackingPlatforms';
 
 export interface CapiSettings {
+  /** Checkout principal: o primeiro de `tracking_platforms`. */
   tracking_platform: string | null;
+  /** Todos os checkouts do painel (vazio no servidor antigo, sem a lista). */
+  tracking_platforms?: string[];
   tracking_param: TrackingParam;
   tracking_domain: string | null;
   meta_pixel_id: string | null;
@@ -15,6 +18,8 @@ export interface CapiSettings {
 }
 
 export interface CapiSettingsUpdate {
+  /** A lista manda: o servidor deriva dela tracking_platform e tracking_param. */
+  tracking_platforms?: string[];
   tracking_platform?: string;
   tracking_param?: TrackingParam;
   tracking_domain?: string;

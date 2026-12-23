@@ -6,14 +6,20 @@ import { MaskedInput } from '@/components/Masked';
 import { useMask } from '@/contexts/StreamingModeContext';
 import { SECRET_MASK } from '@/lib/streamingMask';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { AlertTriangle, Bug, Check, CircleCheck, Code2, Copy, Loader2 } from 'lucide-react';
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { AlertTriangle, Bug, Check, ChevronDown, CircleCheck, Code2, Copy, Loader2 } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import { errorMessage } from '@/lib/utils';
 import { useWorkspaceContext } from '@/contexts/WorkspaceContext';
 import { absoluteApiUrl } from '@/lib/apiUrl';
 import { useCapiSettings } from '@/hooks/useCapi';
-import { findTrackingPlatform, TRACKING_PLATFORMS } from '@/lib/trackingPlatforms';
+import { indexerParams, panelPlatforms, TRACKING_PLATFORMS } from '@/lib/trackingPlatforms';
 import { UtmPatternStep } from './UtmPatternStep';
 
 /**
@@ -46,15 +52,18 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
 }
 
 /**
- * Rastreio de Vendas numa sequência só: 1) escolha do checkout, 2) domínio
+ * Rastreio de Vendas numa sequência só: 1) checkouts do painel, 2) domínio
  * first-party, 3) código da página, 4) webhook, 5) padrão de UTM. O passo 4 vem de
- * CheckoutIntegrationsSection (`webhooks`), que recebe o checkout escolhido
- * no passo 1 para criar o webhook dele direto.
+ * CheckoutIntegrationsSection (`webhooks`), que recebe os checkouts marcados
+ * no passo 1 para criar o webhook de cada um direto.
+ *
+ * Um painel pode ter várias ofertas, cada uma no seu checkout: o código da
+ * página escolhe o parâmetro do indexador pelo domínio do link.
  */
 export function TrackingSnippetCard({
   webhooks,
 }: {
-  webhooks: (platformId: string | null) => React.ReactNode;
+  webhooks: (platformIds: string[]) => React.ReactNode;
 }) {
   const { activeWorkspaceId } = useWorkspaceContext();
   const { settings, save, saving } = useCapiSettings();
@@ -68,7 +77,6 @@ export function TrackingSnippetCard({
     setDomain(settings?.tracking_domain ?? '');
   }, [settings?.tracking_domain]);
 
-  const currentPlatform = settings?.tracking_platform ?? null;
 
   // A página de Eventos manda para /integrations#rastreio; o React Router
   // não rola até âncora sozinho.
@@ -80,7 +88,8 @@ export function TrackingSnippetCard({
 
   if (!activeWorkspaceId) return null;
 
-  const platform = findTrackingPlatform(settings?.tracking_platform);
+  const platforms = panelPlatforms(settings);
+  const params = indexerParams(platforms);
   const savedDomain = settings?.tracking_domain ?? null;
   // Quem abre o painel pelo próprio domínio (painel.loja.com.br) já tem o
   // subdomínio first-party: o snippet usa esse mesmo endereço, sem configurar
@@ -96,11 +105,11 @@ export function TrackingSnippetCard({
   const rootDomain = (!streaming && trackingDomain?.split('.').slice(1).join('.')) || 'seusite.com.br';
   const showField = !!savedDomain || showOther || !trackingDomain;
 
-  const escolherPlataforma = async (id: string) => {
-    const p = findTrackingPlatform(id);
-    if (!p) return;
+  const marcarPlataforma = async (id: string, on: boolean) => {
+    const ids = platforms.map((p) => p.id);
+    const next = on ? [...ids.filter((p) => p !== id), id] : ids.filter((p) => p !== id);
     try {
-      await save({ tracking_platform: p.id, tracking_param: p.param });
+      await save({ tracking_platforms: next });
     } catch (e) {
       toast({ title: 'Não foi possível salvar', description: errorMessage(e), variant: 'destructive' });
     }
@@ -165,34 +174,87 @@ export function TrackingSnippetCard({
 
       <CardContent className="space-y-6">
 
-        <Step n={1} title="Escolha seu checkout">
-          <Select value={currentPlatform ?? undefined} onValueChange={escolherPlataforma} disabled={saving}>
-            <SelectTrigger className="w-full sm:w-72" aria-label="Plataforma de checkout">
-              <SelectValue placeholder="Escolha a plataforma" />
-            </SelectTrigger>
-            <SelectContent>
+        <Step n={1} title="Checkouts deste painel">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full justify-between font-normal sm:w-72"
+                aria-label="Plataformas de checkout"
+                disabled={saving}
+              >
+                <span className="truncate">
+                  {platforms.length ? platforms.map((p) => p.name).join(', ') : 'Escolha a plataforma'}
+                </span>
+                {saving ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="max-h-72 w-64 overflow-y-auto">
+              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                Marque todos os checkouts das ofertas deste painel
+              </DropdownMenuLabel>
               {TRACKING_PLATFORMS.map((p) => (
-                <SelectItem key={p.id} value={p.id}>
+                <DropdownMenuCheckboxItem
+                  key={p.id}
+                  checked={platforms.includes(p)}
+                  disabled={saving}
+                  onSelect={(event) => event.preventDefault()}
+                  onCheckedChange={(on) => marcarPlataforma(p.id, on === true)}
+                >
                   {p.name}
-                </SelectItem>
+                </DropdownMenuCheckboxItem>
               ))}
-            </SelectContent>
-          </Select>
-          {platform && (
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {platforms.length === 1 && (
             <p className="text-xs text-muted-foreground">
-              O indexador vai no parâmetro <code className="font-mono text-foreground">{platform.param}</code> da URL.
-              {platform.param === 'utm_term' && (
+              O indexador vai no parâmetro <code className="font-mono text-foreground">{platforms[0].param}</code> da URL.
+              {platforms[0].param === 'utm_term' && (
                 <> Essa plataforma só devolve UTMs, então o <code className="font-mono">utm_term</code> do anúncio é substituído pelo indexador.</>
               )}
             </p>
           )}
-          {platform && !platform.sales && (
-            <p className="flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-400">
+          {platforms.length > 1 && (
+            <div className="space-y-1.5 text-xs text-muted-foreground">
+              <p>
+                Cada link de checkout recebe o indexador no parâmetro da plataforma dele, reconhecida pelo domínio
+                (pay.kiwify.com.br, pay.hotmart.com…):
+              </p>
+              <ul className="space-y-0.5">
+                {platforms.map((p) => (
+                  <li key={p.id}>
+                    {p.name}: <code className="font-mono text-foreground">{p.param}</code>
+                  </li>
+                ))}
+              </ul>
+              {params.length > 1 && (
+                <p>
+                  Checkout em domínio próprio (seguro.suaoferta.com.br) não diz de qual plataforma é: o link leva o
+                  indexador em todos ({params.map((param, i) => (
+                    <span key={param}>
+                      {i > 0 && ', '}
+                      <code className="font-mono text-foreground">{param}</code>
+                    </span>
+                  ))}).
+                </p>
+              )}
+              {params.includes('utm_term') && (
+                <p>
+                  Com {platforms.filter((p) => p.param === 'utm_term').map((p) => p.name).join(' e ')} no painel, o{' '}
+                  <code className="font-mono">utm_term</code> é substituído pelo indexador nos links dela; nos demais, o
+                  do anúncio segue.
+                </p>
+              )}
+            </div>
+          )}
+          {platforms.filter((p) => !p.sales).map((p) => (
+            <p key={p.id} className="flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-400">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-px" aria-hidden />
-              O painel ainda não recebe o webhook de {platform.name}: PageView e InitiateCheckout funcionam, mas a venda
+              O painel ainda não recebe o webhook de {p.name}: PageView e InitiateCheckout funcionam, mas a venda
               não é gravada e o Purchase não sai.
             </p>
-          )}
+          ))}
         </Step>
 
         <Step n={2} title="Domínio first-party">
@@ -292,11 +354,11 @@ export function TrackingSnippetCard({
           <p className="text-xs text-muted-foreground">
             É por ele que as vendas chegam ao painel — e com elas o indexador que liga cada venda à visita.
           </p>
-          {webhooks(platform?.id ?? null)}
+          {webhooks(platforms.map((p) => p.id))}
         </Step>
 
         <Step n={5} title="Padrão de UTM nos anúncios">
-          <UtmPatternStep platform={platform} />
+          <UtmPatternStep platforms={platforms} />
         </Step>
 
         <div className="space-y-1.5 text-xs text-muted-foreground">

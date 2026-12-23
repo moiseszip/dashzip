@@ -32,7 +32,7 @@ E uma camada complementar a atribuicao por UTM ([sale-attribution](../05-sales/s
 
 1. Em Integracoes, o usuario copia o snippet e cola antes do `</body>` da pagina de vendas.
 2. O card passa a "Snippet ativo" com o primeiro evento (consulta a cada 30s).
-3. Os links da pagina que apontam para um checkout conhecido passam a levar `sck=stl_<sessao>` e as UTMs da chegada.
+3. Os links da pagina que apontam para um checkout conhecido passam a levar o indexador `stl_<sessao>` no parametro da plataforma (`sck`, `src`, `xcod`, `trk` ou `utm_term`) e as UTMs da chegada. Um painel pode ter varios checkouts (ver RN-07b).
 4. Quando a venda chega pelo webhook, ela e ligada a sessao; o drawer da venda mostra a jornada.
 
 ### 2.3 Permissoes
@@ -54,6 +54,8 @@ E uma camada complementar a atribuicao por UTM ([sale-attribution](../05-sales/s
 | RN-05 | Saida imediata | `visibilitychange` → hidden, `pagehide`, `beforeunload` | `page_exit` com `duration_seconds`, na hora, junto com o que estiver no lote |
 | RN-06 | Clique no checkout | Link para Hotmart, Kiwify, Kirvano, PerfectPay, Payt, Cakto, Hubla, Ticto, CartPanda, GGCheckout, LastLink, Eduzz, Mundpay, Monetizze, Greenn, Guru, ou host com "checkout", ou `data-sentinel-checkout` | Evento `checkout_click` imediato |
 | RN-07 | Decoracao do link | Link de checkout | Ganha `sck=stl_<sessao>` e as UTMs/fbclid da chegada, **so os parametros que o link ainda nao tem**. Um `sck` do proprio cliente nunca e trocado |
+| RN-07b | Varios checkouts no painel | Passo 1 de **Tracking → Integracoes → Rastreio de Vendas** com mais de uma plataforma (`workspaces.tracking_platforms`) | O dominio do link escolhe o parametro: `pay.kiwify.com.br` → `sck`, Wiapy → `utm_term`, Kirvano → `src`, mesmo que a plataforma nao esteja marcada. Checkout em dominio proprio (`seguro.loja.com.br`), link com `data-dashzip-checkout` e a URL da pagina levam o indexador em **todos** os parametros das plataformas marcadas, sem apagar um valor que o link ja traga num deles (ex.: `xcod=parceiro42`); o `utm_term` real do anuncio so e trocado na pagina quando todos os checkouts usam o `utm_term`, e o padrao de UTM do passo 5 so o dispensa nesse caso. Venda que volta com `utm_term=stl_...` tem o campo zerado e o marcador movido para `metadata.tracking_ref`. Link da Hotmart sempre leva as UTMs no `xcod`; em dominio proprio, so se a Hotmart estiver marcada e nenhum checkout usar o `xcod` como indexador (Greenn, PagTrust, Assiny). Tabela em `tracking/checkout-routing.ts`. Banco sem a migration: um checkout salva nas colunas antigas; varios pedem a migration |
+| RN-07c | Webhook novo | Webhook criado para uma plataforma fora da lista | A plataforma entra na lista do painel |
 | RN-08 | Do Not Track | DNT ligado | Nada: nem cookie, nem envio. `dashzip()` vira no-op |
 | RN-09 | Sem PII | Sempre | Nao coleta nome, e-mail, documento nem IP. Query string da URL e do referrer e descartada |
 | RN-10 | Robos | UA de bot (inclui `facebookexternalhit`) | Descartado |

@@ -156,7 +156,7 @@ interface Metrics {
   profit: number | null;          // netRevenue − spend − mediaTax
   salesTax: number | null;        // imposto sobre venda, separado do IOF
   roi: number | null;             // (netRevenue − salesTax) ÷ (spend + mediaTax)
-  roas: number | null;            // grossRevenue ÷ spend
+  roas: number | null;            // grossRevenue ÷ (spend + mediaTax)
   cpa: number | null;             // spend ÷ sales
 }
 ```

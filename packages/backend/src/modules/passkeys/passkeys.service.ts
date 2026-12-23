@@ -123,8 +123,8 @@ export class PasskeysService {
   private readonly settings: PasskeySettings;
 
   constructor(private readonly repo: PasskeysRepository, config: ConfigService) {
-    // Na Vercel (produção) nunca aceita localhost.
-    this.allowLocalhost = config.get<string>('VERCEL') !== '1';
+    // Em produção (Vercel ou container) nunca aceita localhost.
+    this.allowLocalhost = config.get<string>('VERCEL') !== '1' && config.get<string>('NODE_ENV') !== 'production';
     this.settings = passkeySettings({
       appUrl: config.get<string>('APP_URL'),
       rpId: config.get<string>('PASSKEY_RP_ID'),

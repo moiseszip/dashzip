@@ -44,7 +44,10 @@ describe('Resumo', () => {
     expect(card('netRevenue')).toBe(155);
     expect(card('taxes')).toBe(15.5);
     expect(card('profit')).toBe(87.5);
-    expect(card('roas')).toBeCloseTo(3.2);
+    // Nenhum pedido casa com anúncio das contas: tudo orgânico e ROAS zero.
+    expect(card('adRevenue')).toBe(0);
+    expect(card('organicRevenue')).toBe(160);
+    expect(card('roas')).toBe(0);
     expect(card('roi')).toBeCloseTo(139.5 / 52);
     expect(card('margin')).toBeCloseTo(87.5 / 155);
     expect(card('sales')).toBe(2);
@@ -149,25 +152,96 @@ describe('Resumo', () => {
       sale({ id: 's10', order_external_id: 'o10', utm_source: 'fb', utm_medium: 'paid_social' }),
       // Aplicativo da loja: canal e meio identificados por utm_medium=app.
       sale({ id: 's11', order_external_id: 'o11', utm_source: 'organico', utm_medium: 'app' }),
+      sale({ id: 's12', order_external_id: 'o12', utm_source: 'direto', utm_medium: 'sem-utm' }),
+      sale({ id: 's13', order_external_id: 'o13', utm_source: 'direto', utm_medium: 'sem-utm' }),
+      sale({ id: 's14', order_external_id: 'o14', utm_source: 'wiapy', utm_medium: 'whatsapp', utm_campaign: 'abandoned_cart' }),
+      sale({ id: 's15', order_external_id: 'o15', utm_source: 'wiapy', utm_medium: 'whatsapp', utm_campaign: 'outra' }),
+      sale({ id: 's16', order_external_id: 'o16', utm_source: 'instagram', utm_medium: 'bio' }),
     ];
+    const hierarchy = {
+      ads: new Map([['120000000003', { adsetId: '120000000002', campaignId: '120000000009', accountId: 'act_1' }]]),
+      adsets: new Map([['120000000001', { campaignId: '120000000009', accountId: 'act_1' }]]),
+      campaigns: new Map([['120000000009', { accountId: 'act_1' }]]),
+    };
     const summary = buildSummary({
-      sales: orders, checkouts, settings, exchangeRate: brl, media, expensesBRL: 0,
+      sales: orders, checkouts, settings, exchangeRate: brl, media: { ...media, hierarchy }, expensesBRL: 0,
       tracking: { sessions: 0, checkoutClicks: 0, matchedSales: 0 },
       sessions: new Map([
         ['s2', { utm_source: 'FB', utm_term: 'Instagram_Reels' }],
         ['s4', { referrer: 'https://www.google.com.br/' }],
         ['s8', { utm_source: 'FB', utm_term: 'stl_abc', utm_content: 'Anúncio|120000000003' }],
+        ['s13', { utm_source: 'instagram', utm_medium: 'cpc' }],
+        ['s16', { utm_source: 'direto', utm_medium: 'sem-utm' }],
       ]),
     });
     const totals = (points: typeof summary.charts.bySalesChannel) =>
       Object.fromEntries(points.map(({ label, sales, revenue }) => [label, [sales, revenue]]));
     expect(totals(summary.charts.bySalesChannel)).toEqual({
-      Instagram: [5, 520], Google: [1, 100], App: [2, 200], Facebook: [1, 100],
-      'Meta (sem plataforma)': [1, 100], 'Canal não identificado': [1, 100],
+      Instagram: [7, 720], Google: [1, 100], App: [2, 200], Facebook: [1, 100], WhatsApp: [1, 100],
+      'Meta (sem plataforma)': [1, 100], 'Canal não identificado': [2, 200], 'Sem referência': [1, 100],
     });
     expect(totals(summary.charts.bySalesMedium)).toEqual({
-      'Link na bio': [2, 220], 'CPC / Ads': [3, 300], DM: [1, 100],
-      'Busca do Google': [1, 100], 'App interno': [2, 200], 'Meio não identificado': [2, 200],
+      // CPC / Ads é só o pedido atribuído (s2 pelo conjunto, s8 pelo anúncio da sessão);
+      // s10 (paid_social) e s13 (cpc) dizem anúncio, mas não casam com as contas.
+      'Link na bio': [3, 320], 'CPC / Ads': [2, 200], 'Anúncio não atribuído': [2, 200], DM: [1, 100],
+      'Busca do Google': [1, 100], 'App interno': [2, 200], 'Meio não identificado': [3, 300],
+      'Acesso sem UTM': [1, 100], 'Recuperação de carrinho': [1, 100],
+    });
+  });
+
+  describe('venda de anúncio × orgânica', () => {
+    const hierarchy = {
+      ads: new Map([['120000000003', { adsetId: '120000000002', campaignId: '120000000009', accountId: 'act_1' }]]),
+      adsets: new Map(),
+      campaigns: new Map([['120000000009', { accountId: 'act_1' }]]),
+    };
+    const orders = [
+      // Anúncio da conta (pela UTM da venda) e campanha da conta (pela sessão).
+      sale({ id: 'a1', order_external_id: 'a1', amount: 100, utm_content: 'Reel|120000000003' }),
+      sale({ id: 'a2', order_external_id: 'a2', amount: 50 }),
+      // Comentou no anúncio e comprou pela automação de DM: conta como anúncio.
+      sale({ id: 'a3', order_external_id: 'a3', amount: 40, utm_source: 'instagram', utm_medium: 'dm-anuncio', utm_campaign: 'ig-dm-diagramas', utm_content: 'anuncio-Df4jpTbAt_2' }),
+      // Orgânicos: DM comum, macro da Meta sem preencher, perfil sem UTM.
+      sale({ id: 'o1', order_external_id: 'o1', amount: 30, utm_source: 'instagram', utm_medium: 'dm-story' }),
+      sale({ id: 'o2', order_external_id: 'o2', amount: 20, utm_source: 'FB', utm_medium: '{{adset.name}}|{{adset.id}}', utm_content: '{{ad.name}}|{{ad.id}}' }),
+      sale({ id: 'o3', order_external_id: 'o3', amount: 10, utm_source: 'facebook', utm_medium: 'organico' }),
+      sale({ id: 'o4', order_external_id: 'o4', amount: 5, utm_source: 'FB', utm_medium: 'sem-utm' }),
+      // Anúncio de outra conta: sinal de anúncio sem campanha conhecida.
+      sale({ id: 'o5', order_external_id: 'o5', amount: 7, utm_content: 'Outro|999999999999' }),
+    ];
+    const build = (extra: Partial<MediaInput>) => buildSummary({
+      sales: orders, checkouts, settings, exchangeRate: brl, media: { ...media, ...extra }, expensesBRL: 0,
+      tracking: { sessions: 0, checkoutClicks: 0, matchedSales: 0 },
+      sessions: new Map([['a2', { utm_source: 'FB', utm_campaign: 'Campanha|120000000009' }]]),
+    });
+
+    it('ROAS = faturamento de anúncios ÷ (anúncios + IOF)', () => {
+      const summary = build({ hierarchy });
+      const value = (key: string) => summary.cards.find((c) => c.key === key)?.value;
+      expect(value('grossRevenue')).toBe(262);
+      expect(value('adRevenue')).toBe(190);
+      expect(value('organicRevenue')).toBe(72);
+      expect(value('roas')).toBeCloseTo(190 / 52);
+      const mediums = Object.fromEntries(summary.charts.bySalesMedium.map(({ label, sales }) => [label, sales]));
+      expect(mediums).toEqual({
+        'CPC / Ads': 2, 'DM de anúncio': 1, DM: 1, 'Orgânico': 1, 'Acesso sem UTM': 1,
+        'Anúncio não atribuído': 1, 'Meio não identificado': 1,
+      });
+    });
+
+    it('sem a hierarquia (a Meta não respondeu) a divisão e o ROAS ficam indisponíveis', () => {
+      const summary = build({ hierarchy: null });
+      const value = (key: string) => summary.cards.find((c) => c.key === key)?.value;
+      expect(value('adRevenue')).toBeNull();
+      expect(value('organicRevenue')).toBeNull();
+      expect(value('roas')).toBeNull();
+      // O card Meio volta à leitura das UTMs.
+      expect(summary.charts.bySalesMedium.find((p) => p.label === 'CPC / Ads')?.sales).toBe(2);
+    });
+
+    it('ROAS indisponível sem custo sobre mídia conhecido', () => {
+      const summary = build({ hierarchy, mediaTax: null });
+      expect(summary.cards.find((c) => c.key === 'roas')?.value).toBeNull();
     });
   });
 

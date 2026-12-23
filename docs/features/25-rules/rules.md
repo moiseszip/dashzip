@@ -78,6 +78,7 @@ O job envia o token do Vault. O endpoint calcula seu SHA-256 e confere o resumo 
 type Metric = 'spend' | 'sales' | 'cpa' | 'roi' | 'roas' | 'profit' | 'netRevenue' | 'grossRevenue' | 'cpc' | 'cpm'
   | 'ctr' | 'impressions' | 'clicks' | 'landingPageViews' | 'initiateCheckouts' | 'costPerCheckout' | 'frequency'
   | 'hook' | 'hold' | 'dailyBudget';
+// roas = faturamento bruto atribuído ÷ (gasto + IOF) desde 11/12/2026 (antes: ÷ gasto). Com IOF, o mesmo limite dispara um pouco antes.
 type Operator = 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'not_between';
 type Window = 'today' | 'yesterday'
   | 'last_2_days' | 'last_3_days' | 'last_7_days' | 'last_14_days' | 'last_30_days'            // até ontem

@@ -59,6 +59,8 @@ As integracoes de checkout permitem que o usuario conecte plataformas de vendas 
 | RN08 | Webhook domain fixo | URL usa dominio de producao `painel.seudominio.com.br` independente do ambiente |
 | RN09 | Instrucoes por plataforma | Cada plataforma tem instrucoes especificas definidas em `CHECKOUT_PLATFORMS` |
 | RN10 | Invalidacao de cache | Apos salvar integracao, `queryClient.invalidateQueries({ queryKey: ['workspaces'] })` para atualizar vinculacoes |
+| RN11 | Varios checkouts no painel | Um painel pode vender ofertas em checkouts diferentes (ex.: uma na Wiapy, outra na Kiwify). Marque todos no passo 1 do card Rastreio de Vendas e crie um webhook para cada um no passo 4. As vendas de todos entram em Resultado, Campanhas e Vendas, e cada checkout tem a propria regra de taxa em Custos. O codigo da pagina escolhe o parametro do indexador pelo dominio do link ([Rastreio de visitantes, RN-07b](../18-visitor-tracking/visitor-tracking.md)) |
+| RN12 | Webhook novo marca o checkout | Criar o webhook de uma plataforma que nao esta no passo 1 a acrescenta a lista do painel |
 
 ---
 

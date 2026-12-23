@@ -226,7 +226,6 @@ function sumRows(rows: ObjectRow[]): Partial<Metrics> {
     totals[key] = known ? sum : null;
   }
   const t = (k: MetricKey) => totals[k] ?? null;
-  totals.roas = ratio(t('grossRevenue'), t('spend'));
   totals.cpa = ratio(t('spend'), t('sales'));
   totals.cpc = ratio(t('spend'), t('clicks'));
   totals.ctr = ratio(t('clicks'), t('impressions'));
@@ -234,6 +233,10 @@ function sumRows(rows: ObjectRow[]): Partial<Metrics> {
   totals.hook = ratio(t('video3s'), t('impressions'));
   totals.hold = ratio(t('video75'), t('impressions'));
   const complete = (key: MetricKey) => rows.every((row) => Number.isFinite(row[key])) ? t(key) : null;
+  // ROAS = faturamento atribuído ÷ (anúncios + IOF), como no servidor.
+  const spendTotal = complete('spend');
+  const mediaTaxTotal = complete('mediaTax');
+  totals.roas = ratio(t('grossRevenue'), spendTotal === null || mediaTaxTotal === null ? null : spendTotal + mediaTaxTotal);
   totals.costPerCheckout = ratio(complete('spend'), complete('initiateCheckouts'));
   totals.roi = dashboardRoi(complete('netRevenue'), complete('salesTax'), complete('spend'), complete('mediaTax'));
   totals.margin = ratio(complete('profit'), complete('netRevenue'));
