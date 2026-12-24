@@ -85,6 +85,28 @@ describe('WiapySalesService.merge', () => {
     expect(result).toEqual({ source: 'webhook', rows: [stored[0]], warnings: [WIAPY_UNAVAILABLE] });
   });
 
+  it('página repetida: refaz a busca com outro tamanho de página e devolve o período completo', async () => {
+    const { service, connections } = setup([]);
+    const all = [item(1), item(2), item(3)];
+    connections.callTool.mockImplementation(async (_ws: string, _name: string, args: any) => {
+      // Com 100 por página, o pedido 1 volta na segunda e o 3 some; com outro tamanho, vem certo.
+      const pages = args.limit === 100 ? [[all[0], all[1]], [all[0]]] : [[all[0], all[1]], [all[2]]];
+      return { result: { sales: pages[args.page - 1] ?? [] }, pagination: { pages: 2 } } as any;
+    });
+    const result = await service.merge(WS, '2026-11-17', '2026-11-23', 'America/Sao_Paulo', []);
+    expect(result.source).toBe('wiapy');
+    expect(result.warnings).toEqual([]);
+    expect(result.rows.map((r) => (r as any).external_id)).toEqual(all.map((s) => s.id));
+    expect(new Set(connections.callTool.mock.calls.map((c) => c[2].limit)).size).toBe(2);
+  });
+
+  it('página repetida em todas as tentativas: desiste depois de três tamanhos', async () => {
+    const { service, connections } = setup([[item(1)], [item(1)]]);
+    const result = await service.merge(WS, '2026-11-17', '2026-11-23', 'America/Sao_Paulo', []);
+    expect(result.warnings).toEqual([WIAPY_UNAVAILABLE]);
+    expect(connections.callTool).toHaveBeenCalledTimes(6);
+  });
+
   it('guarda o período em memória: curto se inclui hoje, longo se já fechou', async () => {
     const { service, connections, cache } = setup([[item(1)]]);
     const set = jest.spyOn(cache, 'set');

@@ -189,7 +189,7 @@ Variáveis que você pode acrescentar na Vercel depois (Settings → Environment
 
 ## Mudou o banco?
 
-O banco inteiro está num arquivo só, `supabase/schema_completo.sql`. Mudança no banco entra direto nele, no fim ou junto da tabela que muda.
+O banco inteiro está num arquivo só, `supabase/schema_completo.sql`. Mudança no banco entra numa migration em `supabase/migrations/` e, igual, no fim dele. O teste `schema-completo.spec.ts` do backend falha se uma migration ficar de fora.
 
 Quem já tem o painel no ar não roda o arquivo de novo (ele é para banco vazio): roda só a migration nova, pelo SQL Editor ou com `npm run setup -- migration --file supabase/migrations/<arquivo>.sql`. Por isso, escreva o trecho novo de forma que rode em banco existente (`ADD COLUMN IF NOT EXISTS`, `CREATE TABLE IF NOT EXISTS`…).
 

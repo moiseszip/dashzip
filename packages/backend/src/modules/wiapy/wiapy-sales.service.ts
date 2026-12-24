@@ -7,10 +7,14 @@ import {
   inPeriod, listWindow, LiveSaleRow, mergeSales, parseListPage, parseOrigin, toSaleRow, WiapyListSale, WiapyOrigin,
 } from './wiapy-sales';
 
-/** Itens por página (máximo da Wiapy). */
-const PAGE_SIZE = 100;
-/** Teto de páginas por período: 6.000 movimentações. Passando disso, avisa que cortou. */
-const MAX_PAGES = 60;
+/**
+ * Itens por página (100 é o máximo da Wiapy), um tamanho por tentativa. Se a
+ * leitura vier com pedido repetido ou página vazia, outro pedido ficou de fora:
+ * a busca recomeça com outro tamanho, que muda o ponto em que as páginas cortam.
+ */
+const PAGE_SIZES = [100, 90, 77];
+/** Teto por período. Passando disso, avisa que cortou. */
+const MAX_MOVEMENTS = 6_000;
 const PAGE_CONCURRENCY = 4;
 /** Cache do período: curto se inclui hoje, longo se já fechou. */
 export const OPEN_PERIOD_TTL_MS = 2 * 60_000;
@@ -26,6 +30,9 @@ const DETAILS_BUDGET_MS = 25_000;
 
 export const WIAPY_UNAVAILABLE = 'Faturamento da Wiapy indisponível agora: mostrando só as vendas recebidas por webhook.';
 export const WIAPY_RECONNECT_REQUIRED = 'Histórico incompleto. Só as vendas recebidas por webhook estão sendo exibidas. Reconecte a Wiapy em Tracking → Integrações → Checkout.';
+
+/** As páginas não se encaixam: a lista mudou durante a leitura ou a ordem não é estável. */
+class InconsistentPagesError extends Error {}
 
 interface PeriodResult {
   sales: WiapyListSale[];
@@ -147,18 +154,33 @@ export class WiapySalesService {
   /** Pagina my_sales_list na janela da movimentação e fica com as vendas criadas no período. */
   private async fetchPeriod(workspaceId: string, since: string, until: string, timeZone: string, productIds: string[]): Promise<PeriodResult> {
     const today = dayInTimezone(new Date(this.now()), 'America/Sao_Paulo');
-    const { dateStart, dateEnd } = listWindow(since, until, today);
+    const window = listWindow(since, until, today);
+    for (const [attempt, size] of PAGE_SIZES.entries()) {
+      try {
+        return await this.fetchPages(workspaceId, since, until, timeZone, productIds, window, size);
+      } catch (error) {
+        if (!(error instanceof InconsistentPagesError) || attempt === PAGE_SIZES.length - 1) throw error;
+      }
+    }
+    throw new Error('Nenhuma tentativa de leitura da Wiapy.');
+  }
+
+  private async fetchPages(
+    workspaceId: string, since: string, until: string, timeZone: string, productIds: string[],
+    { dateStart, dateEnd }: { dateStart: string; dateEnd: string }, size: number,
+  ): Promise<PeriodResult> {
+    const maxPages = Math.ceil(MAX_MOVEMENTS / size);
     const args = (page: number) => ({
-      period: 'range', date_start: dateStart, date_end: dateEnd, limit: PAGE_SIZE, page,
+      period: 'range', date_start: dateStart, date_end: dateEnd, limit: size, page,
       ...(productIds.length ? { checkouts: productIds } : {}),
     });
     const first = parseListPage(await this.connections.callTool(workspaceId, 'my_sales_list', args(1)));
-    const pages = Math.min(first.pages, MAX_PAGES);
+    const pages = Math.min(first.pages, maxPages);
     const byId = new Map<string, WiapyListSale>();
     const seen = new Set<string>();
     const add = (list: WiapyListSale[]) => {
       for (const sale of list) {
-        if (seen.has(sale.id)) throw new Error('A paginação da Wiapy repetiu um pedido.');
+        if (seen.has(sale.id)) throw new InconsistentPagesError('A paginação da Wiapy repetiu um pedido.');
         seen.add(sale.id);
         if (inPeriod(sale, since, until, timeZone)) byId.set(sale.id, sale);
       }
@@ -167,10 +189,10 @@ export class WiapySalesService {
     const rest = Array.from({ length: Math.max(0, pages - 1) }, (_, i) => i + 2);
     await pool(rest, PAGE_CONCURRENCY, async (page) => {
       const next = parseListPage(await this.connections.callTool(workspaceId, 'my_sales_list', args(page)));
-      if (!next.sales.length) throw new Error('A Wiapy retornou uma página vazia antes de completar a consulta.');
+      if (!next.sales.length) throw new InconsistentPagesError('A Wiapy retornou uma página vazia antes de completar a consulta.');
       add(next.sales);
     });
-    return { sales: [...byId.values()], truncated: first.pages > MAX_PAGES };
+    return { sales: [...byId.values()], truncated: first.pages > maxPages };
   }
 
   /**

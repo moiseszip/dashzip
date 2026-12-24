@@ -153,7 +153,7 @@ Particularidades:
 | Assinatura | `data.subscription.id`; valor em `amount`, em centavos |
 | Id da venda | `data.payment.id`. O `checkout.id` se repete em todas as renovações |
 
-Marque os dois eventos no webhook. A assinatura só entra com `externalId` no formato `<produto>-<monthly|annual>-<uuid>`, que separa as ofertas da mesma loja. Cada cobrança também dispara `checkout.completed`, que é ignorado. Ambiente de teste (`devMode`) fica fora.
+O webhook precisa dos dois eventos. Webhook da AbacatePay não se edita: numa loja que já tem um só com `subscription.completed`, crie outro com `subscription.renewed`, a mesma URL e o mesmo segredo. A assinatura só entra com `externalId` no formato `<produto>-<monthly|annual>-<uuid>`, que separa as ofertas da mesma loja. Cada cobrança também dispara `checkout.completed`, que é ignorado. Ambiente de teste (`devMode`) fica fora.
 
 **Possível evolução:** a API `GET /subscriptions/list` traria quem assinou antes da conexão, e `GET /public-mrr/mrr` serve para conferir o número. Pedem chave com `SUBSCRIPTION:READ`.
 

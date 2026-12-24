@@ -81,7 +81,7 @@ A pagina de Integracoes e o hub central onde o usuario configura todas as conexo
 
 As tabelas utilizadas pela pagina de integracoes sao detalhadas em seus respectivos documentos:
 
-- `facebook_connections` -> ver [facebook-connection.md](./facebook-connection.md)
+- `facebook_connections` -> conexoes com o Facebook (contas de anuncio)
 - `checkout_integrations` -> ver [checkout-integrations.md](./checkout-integrations.md)
 - `workspace_connections` -> vinculacao entre workspace e facebook_connection
 - `workspace_checkout_integrations` -> vinculacao entre workspace e checkout_integration
@@ -170,7 +170,7 @@ sync_schedules.user_id                       -> auth.users(id)
 
 A logica detalhada de cada grupo de endpoints esta documentada nos respectivos arquivos:
 
-- Conexoes Facebook: ver [facebook-connection.md](./facebook-connection.md)
+- Conexoes Facebook: tabela `facebook_connections`
 - Integracoes de checkout: ver [checkout-integrations.md](./checkout-integrations.md)
 
 **Sync Schedules (IntegrationsService):**

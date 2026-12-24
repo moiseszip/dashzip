@@ -164,6 +164,9 @@ ou desconectar limpa o cache do painel. Nada disso vai para o banco.
 ### Falha ou desconexão
 
 - **Desconectada:** as telas mostram só as vendas do webhook, sem aviso.
+- **Páginas que não se encaixam** (pedido repetido ou página vazia no meio): a
+  busca recomeça com outro tamanho de página, até três tentativas. Um pedido
+  repetido significa que outro ficou de fora, então o período não é aproveitado.
 - **Wiapy fora do ar ou com erro:** as telas também mostram só as do webhook,
   com o aviso discreto "Faturamento da Wiapy indisponível agora", em `warnings`.
 

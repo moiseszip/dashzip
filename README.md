@@ -41,6 +41,15 @@ npm run setup -- migration --file supabase/migrations/<arquivo-novo>.sql   # qua
 git push   # a Vercel publica sozinha
 ```
 
+Se você instalou o Dash.zip antes de 24/12/2026, rode também estas quatro, nesta ordem. O arquivo de instalação não trazia as três primeiras, e sem elas o painel não abre depois do login nem deixa criar painéis. Podem ser rodadas de novo sem problema:
+
+```bash
+npm run setup -- migration --file supabase/migrations/20261123010000_workspace_timezone.sql
+npm run setup -- migration --file supabase/migrations/20261123120000_workspace_emoji.sql
+npm run setup -- migration --file supabase/migrations/20261123200000_passkeys.sql
+npm run setup -- migration --file supabase/migrations/20261224120000_gtm_retention_unschedule.sql
+```
+
 Se você já usa a integração Wiapy, aplique [a migration de renovação](supabase/migrations/20261207190000_wiapy_refresh_lease.sql) após o pull e antes do push. Ela adiciona a coordenação da renovação entre instâncias do backend.
 
 ## Documentação

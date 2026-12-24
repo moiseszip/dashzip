@@ -15,7 +15,7 @@
 
 Ate aqui o painel so sabia de uma venda quando o webhook do checkout chegava. O rastreio registra quem visitou a pagina de vendas, quem clicou para comprar e de onde veio, e liga a venda a visita que a trouxe. Da a taxa de conversao (visitantes → vendas), o funil e a jornada de cada comprador.
 
-E uma camada complementar a atribuicao por UTM ([sale-attribution](../05-sales/sale-attribution.md)): nao altera `campaign_id`, `ad_set_id` nem `ad_internal_id` de nenhuma venda.
+E uma camada complementar a atribuicao por UTM ([vendas](../28-sales/sales.md)): nao altera `campaign_id`, `ad_set_id` nem `ad_internal_id` de nenhuma venda.
 
 ## 2. Comportamento para o Usuario
 
