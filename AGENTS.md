@@ -11,7 +11,7 @@ O Dash.zip reúne tracking first-party, vendas, mídia, análise de funil e avis
 - `origin` é o repositório privado da instância; `upstream` é o Dash.zip (`moiseszip/dashzip`), de onde vêm as atualizações (`git pull upstream main`).
 - A Vercel publica a partir da `main` de `origin`. Salvar código no Git e publicar em produção são etapas distintas.
 - Antes de editar, confira `git status -sb`, atualize as referências com `git fetch origin` e veja o que já existe em `origin/main`. Se outra sessão estiver trabalhando no projeto, registre quais arquivos ela alterou e isole sua frente em uma branch ou worktree.
-- Use `.env.example` como referência. Chaves ficam na Vercel e em `.setup/` (fora do Git). Para mudanças de banco, crie a migration em `supabase/migrations/` e acrescente o mesmo trecho ao fim de `supabase/schema_completo.sql`.
+- Use `.env.example` como referência. Chaves ficam na Vercel e em `.setup/` (fora do Git). Para mudanças de banco, crie a migration em `supabase/migrations/` e acrescente o mesmo trecho ao fim de `supabase/schema_completo.sql` e anuncie o arquivo em `packages/frontend/src/updates.json`.
 - Nada específico de uma instância (domínio, IDs, nomes de ofertas, e-mails) entra no código: use variáveis de ambiente (`APP_URL`, `PASSKEY_*`, `VSL_*`) ou dados do banco.
 
 ## Onde alterar
@@ -24,6 +24,7 @@ O Dash.zip reúne tracking first-party, vendas, mídia, análise de funil e avis
 | Assinaturas (MRR, churn) | Cálculo em `summary/recurrence.ts`; um leitor por checkout em `webhooks/recurring-readers.ts` (a Wiapy usa a API: `wiapy/wiapy-subscriptions*.ts`). Antes de incluir ou mudar um checkout, siga [Assinaturas por checkout](docs/features/33-subscriptions/subscriptions.md) e complete a seção dele. |
 | Jornada do cliente | Frontend `pages/Journey.tsx` e `components/sales/SaleJourney.tsx` (também no detalhe de Vendas). Backend `sales/journey.ts` (regras) e `sales/journey.service.ts` (leitura). Só informa: não muda atribuição, Campanhas nem regras. Veja [Jornada do cliente](docs/features/32-customer-journey/customer-journey.md). |
 | Integrações, tracking e Purchase | Frontend `pages/Integrations.tsx`. No menu, abra **Tracking → Integrações**. Backend `integrations`, `webhooks`, `sales`, `tracking`, `meta-capi` e `wiapy`. Preserve atribuição, deduplicação e isolamento por painel. |
+| Aviso de atualização | `packages/frontend/src/updates.json` (novidades e migrations de cada versão), `lib/updates.ts` (comparação e prompt), `components/UpdateNotice.tsx` e `components/settings/UpdatesCard.tsx`. Versão nova do produto pede uma entrada no topo do JSON. Veja [Atualizações](docs/features/34-updates/updates.md). |
 | Notificações | Frontend `pages/Settings.tsx`, `components/settings/SalesNotificationsCard.tsx` e `public/sales-push-sw.js`. Backend `modules/sales-push` e migrations de Web Push. |
 | iPhone | [App web instalado pelo Safari](docs/features/31-mobile/mobile.md), com o ícone padrão do app. O aviso de venda usa o som padrão do iOS (Web Push não aceita som próprio). |
 | Instalação e onboarding | `INSTALL.md`, `.claude/skills/dashzip-onboarding/`, `scripts/setup/dashzip-setup.mjs` (`npm run setup`) e `docs/instalacao/`. O tutorial do primeiro acesso é `components/WelcomeTour.tsx`. |

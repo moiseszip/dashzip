@@ -19,4 +19,12 @@ describe('supabase/schema_completo.sql', () => {
       .split(';').map((statement) => statement.trim()).filter(Boolean);
     expect(statements.filter((statement) => !schema.includes(statement))).toEqual([]);
   });
+
+  // O prompt de atualização do painel só manda rodar as migrations anunciadas em updates.json.
+  it('toda migration desde o aviso de atualizações está anunciada, e as anunciadas existem', () => {
+    const file = join(SUPABASE, '../packages/frontend/src/updates.json');
+    const announced = (JSON.parse(readFileSync(file, 'utf8')) as { migrations: string[] }[]).flatMap((update) => update.migrations);
+    expect(announced.filter((name) => !migrations.includes(name))).toEqual([]);
+    expect(migrations.filter((name) => name >= '20261224' && !announced.includes(name))).toEqual([]);
+  });
 });

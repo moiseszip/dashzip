@@ -35,6 +35,8 @@ Você vai precisar de contas (gratuitas para começar) no GitHub, na Vercel e no
 
 ## Atualizar
 
+Quando sai uma versão nova, o painel avisa quem administra a instância, com um botão que copia o prompt de atualização para o seu agente. O mesmo botão fica em **Configurações → Atualizações**. À mão:
+
 ```bash
 git pull upstream main
 npm run setup -- migration --file supabase/migrations/<arquivo-novo>.sql   # quando houver

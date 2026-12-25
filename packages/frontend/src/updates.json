@@ -1,0 +1,17 @@
+[
+  {
+    "id": "2026-12-24",
+    "title": "Instalação corrigida e aviso de atualizações",
+    "highlights": [
+      "O painel avisa quando sai uma versão nova e entrega o prompt pronto para atualizar.",
+      "Instalações novas voltam a abrir depois do login e a criar painéis.",
+      "As vendas da Wiapy são buscadas de novo quando a lista vem com pedido repetido."
+    ],
+    "migrations": [
+      "20261123010000_workspace_timezone.sql",
+      "20261123120000_workspace_emoji.sql",
+      "20261123200000_passkeys.sql",
+      "20261224120000_gtm_retention_unschedule.sql"
+    ]
+  }
+]

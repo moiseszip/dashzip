@@ -1,11 +1,11 @@
 import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PasswordCard } from '@/components/settings/PasswordCard';
 import { AppearanceCard } from '@/components/settings/AppearanceCard';
 import { UsersCard } from '@/components/settings/UsersCard';
+import { UpdatesCard } from '@/components/settings/UpdatesCard';
 import { DashboardsCard } from '@/components/settings/DashboardsCard';
 import { TimezoneCard } from '@/components/settings/TimezoneCard';
 import { TwoFactorCard } from '@/components/settings/TwoFactorCard';
@@ -14,40 +14,22 @@ import { PasskeysCard } from '@/components/settings/PasskeysCard';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/contexts/AuthContext';
+import { useIsAdmin } from '@/hooks/useIsAdmin';
 import { Masked } from '@/components/Masked';
 import { restartWelcomeTour } from '@/components/WelcomeTour';
-import { api } from '@/lib/api';
-import { readCachedAdmin, writeCachedAdmin } from '@/lib/workspaceCache';
 import { LogOut } from 'lucide-react';
 
 // Painéis abre por padrão: criar, renomear e excluir painéis saiu da barra
 // lateral e mora aqui. Endereço antigo (?tab=plan, ?tab=costs) cai nela por
 // não estar nesta lista.
-const VALID_TABS = ['dashboards', 'profile', 'appearance', 'notifications', 'users'] as const;
+const VALID_TABS = ['dashboards', 'profile', 'appearance', 'notifications', 'users', 'updates'] as const;
 const DEFAULT_TAB = 'dashboards';
 
 export default function Settings() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { user, logout } = useAuth();
-  // A aba Usuarios so existe para quem administra. O servidor recusa as rotas
-  // de qualquer forma; isto e so para nao mostrar uma aba que daria 403.
-  // A última resposta fica guardada no aparelho: a aba aparece na hora e a
-  // consulta só confirma em segundo plano.
-  const { data: permissions } = useQuery({
-    queryKey: ['users-permissions', user?.id],
-    queryFn: async () => {
-      const result = await api.get<{ is_admin: boolean }>('/users/permissions');
-      if (user?.id) writeCachedAdmin(user.id, result.is_admin);
-      return result;
-    },
-    enabled: !!user?.id,
-    staleTime: 10 * 60 * 1000,
-    placeholderData: () => {
-      const cached = readCachedAdmin(user?.id);
-      return cached === undefined ? undefined : { is_admin: cached };
-    },
-  });
-  const isAdmin = permissions?.is_admin ?? false;
+  // Usuários e Atualizações só aparecem para quem administra a instância.
+  const isAdmin = useIsAdmin();
 
   const currentTab = useMemo(() => {
     const tabFromUrl = searchParams.get('tab');
@@ -76,6 +58,7 @@ export default function Settings() {
             <TabsTrigger value="appearance">Aparência</TabsTrigger>
             <TabsTrigger value="notifications">Notificações</TabsTrigger>
             {isAdmin && <TabsTrigger value="users">Usuários</TabsTrigger>}
+            {isAdmin && <TabsTrigger value="updates">Atualizações</TabsTrigger>}
           </TabsList>
 
           <TabsContent value="dashboards" className="space-y-6">
@@ -117,6 +100,12 @@ export default function Settings() {
           {isAdmin && (
             <TabsContent value="users">
               <UsersCard />
+            </TabsContent>
+          )}
+
+          {isAdmin && (
+            <TabsContent value="updates">
+              <UpdatesCard />
             </TabsContent>
           )}
         </Tabs>

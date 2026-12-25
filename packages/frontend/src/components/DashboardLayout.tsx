@@ -8,6 +8,7 @@ import { BottomNav } from '@/components/BottomNav';
 import { RouteFallback } from '@/components/RouteFallback';
 import { AppErrorBoundary } from '@/components/AppErrorBoundary';
 import { WelcomeTour } from '@/components/WelcomeTour';
+import { UpdateNotice } from '@/components/UpdateNotice';
 import { cn } from '@/lib/utils';
 import { preloadMainPages } from '@/lib/routes';
 import { useWorkspaceContext } from '@/contexts/WorkspaceContext';
@@ -96,6 +97,7 @@ export function AppShell() {
           </Suspense>
         </AppErrorBoundary>
       </Frame>
+      <UpdateNotice />
       {!isOverview && <WelcomeTour />}
     </ShellContext.Provider>
   );
